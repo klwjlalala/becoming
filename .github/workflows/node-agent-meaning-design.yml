@@ -6,6 +6,7 @@ on:
       - feat/agent-capabilities-v1
     paths:
       - 'agent-runtime/validation/meaning-design-acceptance.mjs'
+      - 'agent-runtime/validation/meaning-design-adaptive.mjs'
       - 'agent-runtime/validation/replay-analysis.mjs'
       - 'agent-runtime/agent.mjs'
       - 'server/app.py'
@@ -56,6 +57,7 @@ jobs:
             if [[ -z "${!key}" ]]; then echo "::error::Missing repository secret: $key"; exit 1; fi
           done
       - name: Start model gateway
+        id: gateway
         env:
           BECOMING_BASE_URL: ${{ secrets.BECOMING_BASE_URL }}
           BECOMING_API_KEY: ${{ secrets.BECOMING_API_KEY }}
@@ -83,11 +85,20 @@ jobs:
           else
             exit ${status:-0}
           fi
+      - name: Run adaptive multi-turn acceptance (no scripted question sequence)
+        if: ${{ always() && steps.gateway.outcome == 'success' }}
+        env:
+          BECOMING_GATEWAY: http://127.0.0.1:8000
+          ADAPTIVE_MAX_CALLS: '40'
+          ADAPTIVE_REPORT: artifacts/meaning-design-adaptive.json
+        run: npm --prefix agent-runtime run evaluate:meaning-design:adaptive
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: node-agent-meaning-design-acceptance
-          path: agent-runtime/artifacts/meaning-design-agent-acceptance.json
+          path: |
+            agent-runtime/artifacts/meaning-design-agent-acceptance.json
+            agent-runtime/artifacts/meaning-design-adaptive.json
           if-no-files-found: warn
           retention-days: 14
       - name: Stop model gateway
