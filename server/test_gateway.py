@@ -15,7 +15,7 @@ class GatewayTest(unittest.TestCase):
         with TestClient(app) as client:
             result=client.post("/v1/llm/complete",json={"messages":[{"role":"user","content":"hi"}]})
         self.assertEqual(result.status_code,200)
-        self.assertEqual(result.json(),{"text":"hello","usage":{"prompt_tokens":1}})
+        self.assertEqual(result.json(),{"text":"hello","tool_calls":[],"finish_reason":None,"usage":{"prompt_tokens":1}})
         req=opener.return_value.open.call_args.args[0]
         self.assertEqual(req.full_url,"http://127.0.0.1:9999/v1/chat/completions")
         self.assertEqual(json.loads(req.data),{"model":"test-model","messages":[{"role":"user","content":"hi"}]})
