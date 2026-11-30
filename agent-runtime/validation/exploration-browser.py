@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+from urllib.parse import urlparse, parse_qs
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from playwright.sync_api import sync_playwright, expect
@@ -61,8 +62,11 @@ def run_case(browser, base, scenario):
                 expect(page.locator("#exploration-dialog")).to_be_visible()
                 page.locator("#exploration-new").click()
         assert creation.value.status == 201
-        exploration = creation.value.json()["exploration"]["id"]
-        page.wait_for_url("**/?exploration=" + exploration + "*")
+        # Navigation may destroy the network response body; read the ID from the destination URL.
+        page.wait_for_url("**/?exploration=*")
+        exploration = parse_qs(urlparse(page.url).query)["exploration"][0]
+        with urllib.request.urlopen(base + "/api/meaning-explorations") as response:
+            assert any(item["id"] == exploration for item in json.load(response)["explorations"])
         expect(page.locator(".turn-group .assistant .message-bubble").last).to_contain_text("测试回复")
         # Confirm the opening turn is committed rather than just streaming.
         for _ in range(50):
