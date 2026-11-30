@@ -1,0 +1,19 @@
+{
+  "name": "becoming-local-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test",
+    "test:live": "node validation/live.mjs",
+    "test:effects": "node validation/effects.mjs",
+    "evaluate:live": "node validation/effects.mjs --live",
+    "test:web-smoke": "node validation/web-smoke.mjs",
+    "evaluate:meaning-design": "node validation/meaning-design-acceptance.mjs",
+    "evaluate:meaning-design:adaptive": "node validation/meaning-design-adaptive.mjs"
+  }
+}
