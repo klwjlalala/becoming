@@ -44,6 +44,8 @@
         </div>
         <div class="topbar-actions">
           <button class="icon-button search-button" id="search-open" type="button" aria-label="搜索聊天记录" title="搜索聊天记录"><span aria-hidden="true">⌕</span><span class="search-label">搜索聊天</span></button>
+          <button class="icon-button" id="exploration-open" type="button" title="人生意义探索">人生意义探索</button>
+          <button class="icon-button" id="exploration-back" type="button" hidden>返回 AI 好友</button>
           <button class="icon-button" id="more-button" type="button" aria-label="更多信息" title="产品信息">···</button>
         </div>
       </header>
@@ -59,6 +61,11 @@
             <div class="welcome-kicker">A LITTLE SPACE FOR YOU</div>
             <h2>你好，很高兴认识你。</h2>
             <p class="welcome-description">这里没有必须完成的目标，也不需要刻意表现。<br>你可以聊聊今天，也可以说说那些一直放在心里的事。</p>
+            <div class="meaning-intro" id="meaning-intro">
+              <strong>一起认识自己</strong>
+              <p>通过四个阶段的深度交流，探索生活中的意义，获得专属的《个人意义设计手册》。约二三十分钟，可随时暂停或跳过。</p>
+              <div><button class="search-submit" id="meaning-first" type="button">开始人生意义探索</button><button class="demo-link" id="meaning-skip" type="button">以后再说</button></div>
+            </div>
             <div class="starter-prompts" aria-label="可选的聊天开场">
               <button type="button" data-prompt="最近发生了一件小事，我想和你聊聊。"><span>✧</span> 最近发生了一件小事</button>
               <button type="button" data-prompt="我最近有点迷茫，想梳理一下自己的想法。"><span>⌁</span> 我有些事情想不明白</button>
@@ -101,6 +108,14 @@
       <div class="search-summary" id="search-summary">支持关键词和日期范围搜索</div>
       <div class="search-results" id="search-results"></div>
     </form>
+  </dialog>
+  <dialog class="search-dialog" id="exploration-dialog">
+    <div class="search-panel">
+      <div class="dialog-heading"><div><span class="dialog-kicker">PERSONAL MEANING DESIGN</span><h2>人生意义探索</h2></div><button class="dialog-close" id="exploration-close" type="button" aria-label="关闭">×</button></div>
+      <p>每一次探索都独立保存。你可以继续上一次，也可以开启一次新的探索。与日常聊天共享长期记忆和个人理解。</p>
+      <button class="search-submit" id="exploration-new" type="button">开始新的探索</button>
+      <div class="search-results" id="exploration-list" aria-live="polite"></div>
+    </div>
   </dialog>
   <script type="module" src="/app.js"></script>
 </body>

@@ -195,3 +195,13 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px soli
 .agent-diagram-node{fill:var(--surface);stroke:var(--accent);stroke-width:1.5}
 .agent-diagram-label{fill:var(--ink);font-size:14px;font-weight:700}
 .agent-diagram-description{fill:var(--muted);font-size:11px}
+
+/* Optional meaning exploration entry */
+.meaning-intro{max-width:540px;width:100%;margin:24px auto 0;padding:18px;border:1px solid var(--line);border-radius:16px;background:var(--surface);text-align:left}
+.meaning-intro p{font-size:13px;line-height:1.75;color:var(--muted);margin:8px 0 14px}
+.meaning-intro>div{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.meaning-intro .demo-link{margin:0}
+#exploration-list{margin-top:16px}
+#exploration-open,#exploration-back{white-space:nowrap;font-size:12px}
+[hidden]{display:none!important}
+@media(max-width:600px){#exploration-open,#exploration-back{font-size:10px;padding:6px}.topbar-actions{gap:4px}.meaning-intro{margin-top:16px;padding:12px}}

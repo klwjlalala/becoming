@@ -1,5 +1,9 @@
 const $ = id => document.getElementById(id);
 const welcomeNode = $('welcome');
+const explorationId=new URLSearchParams(location.search).get('exploration');
+const explorationPath=path=>explorationId?path+(path.includes('?')?'&':'?')+'exploration='+encodeURIComponent(explorationId):path;
+const goExploration=id=>{location.href='/?exploration='+encodeURIComponent(id);};
+const MEANING_START='开始人生意义探索';
 const state = {turns:[],before:null,hasMore:false,pendingGrowth:null,busy:false,controller:null,demo:false};
 
 function toast(message){
@@ -7,7 +11,7 @@ function toast(message){
   clearTimeout(toast.timer);toast.timer=setTimeout(()=>node.classList.remove('visible'),2600);
 }
 async function api(path,options={}){
-  const response=await fetch(path,options),data=await response.json().catch(()=>({}));
+  const response=await fetch(explorationPath(path),options),data=await response.json().catch(()=>({}));
   if(!response.ok)throw new Error(data.error||'请求失败，请稍后重试');
   return data;
 }
@@ -382,7 +386,7 @@ async function runRequest(text,requestId,group,assistant){
   assistant.bubble.textContent='';assistant.bubble.classList.add('streaming-placeholder');
   assistant.meta.querySelector('.message-time').textContent='正在回复';
   try{
-    const response=await fetch('/api/chat/stream',{
+    const response=await fetch(explorationPath('/api/chat/stream'),{
       method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({text,request_id:requestId}),signal:state.controller.signal
     });
@@ -391,6 +395,7 @@ async function runRequest(text,requestId,group,assistant){
       if(name==='token'){assistant.bubble.classList.remove('streaming-placeholder');assistant.bubble.textContent+=payload.text||'';$('history').scrollTop=$('history').scrollHeight;}
     });
     await loadHistory({scroll:true});
+    void updateStatus();
     if(turn.pending_growth)toast('有一项变更等待你确认');
   }catch(error){
     const saved=await api('/api/requests/'+encodeURIComponent(requestId)).catch(()=>({turn:null}));
@@ -414,6 +419,7 @@ async function runRequest(text,requestId,group,assistant){
 }
 function sendMessage(raw){
   const text=(raw??$('message').value).trim();if(!text||state.busy)return;
+  if(explorationId&&!state.turns.length&&text!==MEANING_START){toast('请先开始人生意义探索');return;}
   if(state.demo){state.demo=false;$('demo-notice').hidden=true;$('history').replaceChildren();}
   $('message').value='';resizeComposer();
   const requestId=crypto.randomUUID(),pending=createPendingGroup(text);
@@ -519,6 +525,44 @@ async function searchHistory(){
   }catch(error){$('search-summary').textContent=error.message;}
 }
 
+async function openExplorations(){
+  if(state.busy){toast('请先结束或停止当前回复');return;}
+  const list=$('exploration-list');list.textContent='正在读取历史探索…';
+  $('exploration-dialog').showModal();
+  try{
+    const {explorations}=await api('/api/meaning-explorations');
+    list.replaceChildren();
+    for(const item of explorations){
+      const button=makeButton('人生意义探索 · '+dateLabel(item.created_at)+' · '+item.turn_count+' 轮交流','search-result',()=>goExploration(item.id));
+      list.append(button);
+    }
+    if(!explorations.length)list.textContent='暂无历史探索';
+  }catch(error){list.textContent=error.message;}
+}
+async function newExploration(){
+  if(state.busy)return;
+  const buttons=[$('meaning-first'),$('exploration-new')];
+  if(buttons.some(b=>b.disabled))return;
+  buttons.forEach(b=>b.disabled=true);
+  try{const {exploration}=await api('/api/meaning-explorations',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});goExploration(exploration.id);}
+  catch(error){toast(error.message);buttons.forEach(b=>b.disabled=false);}
+}
+$('exploration-open').addEventListener('click',openExplorations);
+$('exploration-close').addEventListener('click',()=>$('exploration-dialog').close());
+$('exploration-new').addEventListener('click',newExploration);
+$('exploration-back').addEventListener('click',()=>{if(state.busy){toast('请先停止当前回复');return;}location.href='/';});
+$('meaning-first').addEventListener('click',()=>explorationId?sendMessage(MEANING_START):newExploration());
+$('meaning-skip').addEventListener('click',()=>{if(explorationId){location.href='/';return;}localStorage.setItem('becoming-meaning-intro-skipped','1');$('meaning-intro').hidden=true;$('message').focus();});
+if(explorationId){
+  document.querySelector('.heading-line h1').textContent='人生意义探索';
+  $('exploration-back').hidden=false;
+  welcomeNode.querySelector('h2').textContent='开始这一次探索';
+  welcomeNode.querySelector('.welcome-description').textContent='从日常生活出发，慢慢认识自己。你可以随时暂停，返回 AI 好友。';
+  welcomeNode.querySelector('.starter-prompts').hidden=true;
+  $('demo-open').hidden=true;
+  $('meaning-skip').textContent='返回 AI 好友';
+}else if(localStorage.getItem('becoming-meaning-intro-skipped')==='1')$('meaning-intro').hidden=true;
+
 $('chat-form').addEventListener('submit',event=>{event.preventDefault();sendMessage();});
 $('message').addEventListener('input',resizeComposer);
 $('message').addEventListener('keydown',event=>{
@@ -535,10 +579,11 @@ document.querySelectorAll('[data-prompt]').forEach(button=>button.addEventListen
   $('message').value=button.dataset.prompt;resizeComposer();$('message').focus();
 }));
 document.querySelectorAll('[data-nav]').forEach(button=>button.addEventListener('click',()=>{
+  if(button.dataset.nav==='friend'&&explorationId&&!state.busy){location.href='/';return;}
   if(button.dataset.nav!=='friend')toast('这个空间将在后续阶段开放');
 }));
 $('settings-button').addEventListener('click',()=>toast('设置页面将在后续阶段开放'));
-$('more-button').addEventListener('click',()=>toast('这是你的单一长期会话，不需要创建新聊天'));
+$('more-button').addEventListener('click',()=>toast(explorationId?'本次探索独立保存，可以返回 AI 好友并随时继续':'这是你的长期日常会话，人生意义探索可单独开启'));
 $('theme-toggle').addEventListener('click',()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark'));
 setTheme(localStorage.getItem('becoming-theme')||'light');
 resizeComposer();

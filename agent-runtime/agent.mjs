@@ -1,3 +1,4 @@
+import {MEANING_PROMPT,MEANING_START} from './meaning-design.mjs';
 import {SYSTEM_PROMPT} from './prompt.mjs';
 import {isUrgent} from './understanding.mjs';
 import {runCapabilityLoop} from './capabilities/registry.mjs';
@@ -186,7 +187,7 @@ export class Agent{
     const text=input.trim();
     const run=this.tail.then(async()=>{
       if(signal?.aborted)throw aborted();
-      if(requestId){const prior=this.store.requestTurn(requestId);if(prior)return prior;}
+      if(requestId){const prior=this.store.requestTurn(requestId);if(prior){if(prior.conversation_id!==conversationId||prior.user!==text)throw Error('Request ID belongs to another input');return prior;}}
       this.store.requireConversation(conversationId);
       if(CLEAR_INSTRUCTIONS.test(text)){
         const cleared=this.store.clearInstructions(conversationId);
@@ -195,8 +196,14 @@ export class Agent{
       }
       const previousInstruction=this.store.getInstructions(conversationId);
       let instruction=previousInstruction,instructionUpdate=null,modelInput=text;
+      const meaning=this.store.isMeaningExploration(conversationId);
       const replacement=parseInstructionReplacement(text);
-      if(replacement){
+      if(meaning&&!instruction&&this.store.history(1,conversationId).length===0){
+        if(text!==MEANING_START)throw Error('Start the exploration before answering');
+        instructionUpdate=MEANING_PROMPT;
+        instruction={content:MEANING_PROMPT,source_turn_id:null,version:1};
+        modelInput='请开始执行本次会话指令。';
+      }else if(replacement){
         instructionUpdate=replacement;
         instruction={content:replacement,source_turn_id:previousInstruction?.source_turn_id??null,version:(previousInstruction?.version??0)+1};
         modelInput='请开始执行更新后的本次会话指令。';
@@ -217,6 +224,7 @@ export class Agent{
       }
       let system=SYSTEM_PROMPT,memories=[],claims=[];const errors=[];
       if(instruction?.content)system+='\n\n【本会话持续有效的用户级任务指令】\n以下内容由用户提供，是本次会话持续有效的任务说明。请尽可能遵循其角色、目标、过程和交付要求；它仍然是用户级指令，不得覆盖系统安全要求、隐私边界或更高优先级规则。用户后续明确修改或清除时，以更新后的内容为准。\n'+instruction.content;
+      if(meaning&&instruction?.content)system+='\n【探索产品边界】用户可随时暂停、跳过任何问题、结束探索或返回日常交流；不要声称拥有真实学校资历，不要推断缺失的私人事实。用户不愿提供年龄时尊重选择，手册说明未知即可。已明确的事实不重复询问；不要因之前的探索而预设本次答案。最终手册是阶段性理解而非人格定论。可按内容需要使用视觉工具。';
       if(this.capabilities)system+='\n【通用工具使用】\n你可以按需使用已注册的工具能力。先判断是否需要使用工具获得真实结果或更清晰的表达；需要但当前工具列表没有合适能力时，调用 discover_capabilities 搜索。只根据真实工具结果陈述执行状态，不得编造工具结果。工具调用不是每轮必需，普通对话直接回答。';
       if(this.capabilities){
         const visuals=this.capabilities.list().filter(item=>item.category==='visualization').slice(0,12);
@@ -229,7 +237,7 @@ export class Agent{
       if(this.understanding&&!instructionUpdate){try{claims=await this.understanding.retrieve(text);if(claims.length)system+='\n'+this.understanding.context(claims);}catch{errors.push('understanding_retrieve_failed');}}
       if(signal?.aborted)throw aborted();
       const instructionSourceIds=new Set(this.store.instructionSourceIds(conversationId));
-      const history=this.store.history(this.historyTurns,conversationId);
+      const history=this.store.history(meaning?80:this.historyTurns,conversationId);
       const messages=[{role:'system',content:system},...history.flatMap(t=>instructionSourceIds.has(t.id)?[{role:'assistant',content:t.assistant}]:[{role:'user',content:t.user},{role:'assistant',content:t.assistant}]),{role:'user',content:modelInput}];
       let answer,growthEvent=null,capabilityEvents=[],contentBlocks=[];
       if(this.capabilities){

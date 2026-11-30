@@ -76,6 +76,21 @@ test('Web shell serves one long conversation with streamed chat and idempotent r
     assert.equal((await fetch(base+'/api/history').then(r=>r.json())).turns.length,1);
     const receipt=await fetch(base+'/api/requests/'+requestId).then(r=>r.json());
     assert.equal(receipt.turn.user,'你好');
+    const headers={'content-type':'application/json','origin':base};
+    assert.equal((await fetch(base+'/api/meaning-explorations',{method:'POST',headers:{'content-type':'application/json'},body:'{}'})).status,403);
+    const created=await fetch(base+'/api/meaning-explorations',{method:'POST',headers,body:'{}'});
+    assert.equal(created.status,201);
+    const {exploration}=await created.json(),q='?exploration='+exploration.id;
+    const start={text:'开始人生意义探索',request_id:'bcb56b1e-57f8-4f58-9c55-0123456789ac'};
+    const reply=await fetch(base+'/api/chat/stream'+q,{method:'POST',headers,body:JSON.stringify(start)});
+    assert.match(await reply.text(),/event: done/);
+    assert.equal((await fetch(base+'/api/history'+q).then(r=>r.json())).turns[0].user,start.text);
+    assert.equal((await fetch(base+'/api/history').then(r=>r.json())).turns.length,1);
+    assert.equal((await fetch(base+'/api/status'+q).then(r=>r.json())).sessionInstruction.characters,2966);
+    assert.equal((await fetch(base+'/api/status').then(r=>r.json())).sessionInstruction.active,false);
+    assert.equal((await fetch(base+'/api/meaning-explorations').then(r=>r.json())).explorations[0].turn_count,1);
+    assert.equal((await fetch(base+'/api/requests/'+start.request_id).then(r=>r.json())).turn,null);
+    assert.equal((await fetch(base+'/api/history?exploration=unknown')).status,404);
   }finally{
     child.kill('SIGTERM');
     await new Promise(resolve=>setTimeout(resolve,80));

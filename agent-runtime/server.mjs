@@ -51,26 +51,35 @@ createServer(async(req,res)=>{
   if(req.method==='GET'&&assets.has(p)){
     const [type,file]=assets.get(p);res.writeHead(200,{'Content-Type':type,'Cache-Control':'no-store'});return res.end(readFileSync(new URL('../web/'+file,import.meta.url)));
   }
+  if(p==='/api/meaning-explorations'){
+    if(req.method==='GET')return json(res,200,{explorations:store.meaningExplorations()});
+    if(req.method==='POST'){
+      if(req.headers.origin!=='http://'+host||!req.headers['content-type']?.startsWith('application/json'))return json(res,403,{error:'Invalid request origin'});
+      try{await body(req);return json(res,201,{exploration:store.createMeaningExploration()});}catch{return json(res,400,{error:'Unable to create exploration'});}
+    }
+  }
+  const conversationId=url.searchParams.get('exploration')??'default';
+  if(conversationId!=='default'&&!store.isMeaningExploration(conversationId))return json(res,404,{error:'Exploration not found'});
   if(req.method==='GET'&&p==='/api/history'){
     try{
       const around=url.searchParams.get('around');
-      if(around){const page=store.historyAround(around,80,'default');if(!page)return json(res,404,{error:'Message not found'});return json(res,200,{...page,pending_growth:growth.getPending('default')});}
+      if(around){const page=store.historyAround(around,80,conversationId);if(!page)return json(res,404,{error:'Message not found'});return json(res,200,{...page,pending_growth:growth.getPending(conversationId)});}
       const raw=url.searchParams.get('before'),before=raw===null?null:Number(raw);
       if(raw!==null&&!/^\d+$/.test(raw))return json(res,400,{error:'Invalid history cursor'});
-      return json(res,200,{...store.historyPage(80,'default',before),pending_growth:growth.getPending('default')});
+      return json(res,200,{...store.historyPage(80,conversationId,before),pending_growth:growth.getPending(conversationId)});
     }catch{return json(res,400,{error:'Unable to load history'});}
   }
   if(req.method==='GET'&&p==='/api/search'){
     const q=url.searchParams.get('q')||'',from=url.searchParams.get('from')||null,to=url.searchParams.get('to')||null;
     if(!q.trim()||q.length>120|| (from&&!/^\d{4}-\d{2}-\d{2}$/.test(from)) || (to&&!/^\d{4}-\d{2}-\d{2}$/.test(to)))return json(res,400,{error:'Invalid search query'});
-    try{return json(res,200,{results:store.search(q,{from,to,limit:50,conversationId:'default'})});}catch{return json(res,400,{error:'Unable to search history'});}
+    try{return json(res,200,{results:store.search(q,{from,to,limit:50,conversationId})});}catch{return json(res,400,{error:'Unable to search history'});}
   }
   if(req.method==='GET'&&p.startsWith('/api/requests/')){
     const id=p.slice('/api/requests/'.length);
     if(!/^[0-9a-f-]{36}$/i.test(id))return json(res,400,{error:'Invalid request ID'});
-    return json(res,200,{turn:store.requestTurn(id)||null});
+    const turn=store.requestTurn(id);return json(res,200,{turn:turn?.conversation_id===conversationId?turn:null});
   }
-  if(req.method==='GET'&&p==='/api/status'){const instruction=store.getInstructions('default');return json(res,200,{jobs:store.jobCounts(),memoryEnabled:!!memory,conversationId:'default',sessionInstruction:instruction?{active:true,version:instruction.version,characters:Array.from(instruction.content).length}: {active:false}});}
+  if(req.method==='GET'&&p==='/api/status'){const instruction=store.getInstructions(conversationId);return json(res,200,{jobs:store.jobCounts(),memoryEnabled:!!memory,conversationId,sessionInstruction:instruction?{active:true,version:instruction.version,characters:Array.from(instruction.content).length}: {active:false}});}
   if(req.method==='GET'&&p==='/api/memories')return json(res,200,{memories:memory?.list()||[]});
   if(req.method==='GET'&&p==='/api/understanding')return json(res,200,{claims:understanding?.list()||[]});
   if(req.method==='GET'&&p==='/api/jobs')return json(res,200,{jobs:store.jobs()});
@@ -85,7 +94,7 @@ createServer(async(req,res)=>{
     res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-cache, no-transform','Connection':'keep-alive','X-Accel-Buffering':'no'});
     res.flushHeaders?.();
     try{
-      const turn=await agent.replyStream(input,'default',{signal:controller.signal,requestId,onToken:token=>event(res,'token',{text:token})});
+      const turn=await agent.replyStream(input,conversationId,{signal:controller.signal,requestId,onToken:token=>event(res,'token',{text:token})});
       if(!controller.signal.aborted)event(res,'done',{turn});
     }catch(error){
       if(!controller.signal.aborted)event(res,'error',{message:error?.name==='AbortError'?'回复已停止':'暂时无法获取回复，请检查模型服务后重试'});
