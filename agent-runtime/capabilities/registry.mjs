@@ -138,7 +138,9 @@ export async function runCapabilityLoop(model,messages,registry,{signal,onToken,
     if(!calls.length){
       const answer=accumulatedText.trim();
       if(!answer)throw Error('Model returned neither text nor tool calls');
-      return {answer,events,blocks,tool_calls:totalCalls,rounds:round+1};
+      const leading=accumulatedText.length-accumulatedText.trimStart().length;
+      const placed=blocks.map(block=>Number.isInteger(block.text_offset)?{...block,text_offset:Math.max(0,Math.min(answer.length,block.text_offset-leading))}:block);
+      return {answer,events,blocks:placed,tool_calls:totalCalls,rounds:round+1};
     }
     context.push({role:'assistant',content:response.text||null,tool_calls:calls});
     for(const call of calls){
@@ -151,7 +153,11 @@ export async function runCapabilityLoop(model,messages,registry,{signal,onToken,
       catch(error){execution={ok:false,error:'capability_execution_failed'};}
       const result=execution.result;
       if(Array.isArray(result?.activate))for(const item of result.activate)if(registry.has(item))active.add(item);
-      if(Array.isArray(result?.blocks))blocks.push(...result.blocks);
+      if(Array.isArray(result?.blocks))for(const block of result.blocks){
+        // Preserve placement after preamble text; legacy blocks without preamble append normally.
+        const {text_offset:ignored,...safeBlock}=block;
+        blocks.push(accumulatedText.trim()?{...safeBlock,text_offset:accumulatedText.trimEnd().length}:safeBlock);
+      }
       events.push({name,status:execution.ok?'completed':'failed',result:execution.ok?result:null,error:execution.ok?null:execution.error,call_id:call.id});
       context.push({role:'tool',tool_call_id:call.id,content:JSON.stringify(execution)});
     }

@@ -236,3 +236,29 @@ test('image_generate is discovered, executed and persisted across a SQLite resta
     rmSync(dir,{recursive:true,force:true});
   }
 });
+
+
+test('visual catalog advertises enabled tools and inline blocks survive history reload',async()=>{
+  const store=new Store(':memory:');
+  try{
+    const registry=registerDefaultCapabilities({registry:new CapabilityRegistry(),enableImage:false});
+    let round=0;
+    const model={completeStructured:async(messages,{tools})=>{
+      round++;
+      if(round===1){
+        assert.match(messages[0].content,/可选视觉表达/);
+        assert.match(messages[0].content,/chart_create/);
+        assert.doesNotMatch(messages[0].content,/image_generate/);
+        assert.deepEqual(tools.map(t=>t.function.name),['discover_capabilities']);
+        return {text:'先看变化趋势。',tool_calls:[{id:'d',type:'function',function:{name:'discover_capabilities',arguments:'{"query":"图表"}'}}]};
+      }
+      if(round===2)return {text:'',tool_calls:[{id:'c',type:'function',function:{name:'chart_create',arguments:JSON.stringify({title:'读书量',chart_type:'line',labels:['周一','周二'],values:[2,5]})}}]};
+      return {text:'第二天增加了3。',tool_calls:[]};
+    }};
+    const agent=new Agent(store,model,{capabilities:registry});
+    const turn=await agent.reply('我想一眼看懂变化。');
+    assert.equal(turn.assistant,'先看变化趋势。\n\n第二天增加了3。');
+    assert.equal(turn.content_blocks[0].text_offset,'先看变化趋势。'.length);
+    assert.deepEqual(store.turn(turn.id).content_blocks,turn.content_blocks);
+  }finally{store.close();}
+});

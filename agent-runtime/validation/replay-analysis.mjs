@@ -37,7 +37,7 @@ export function analyzeReplay(turns){
   const finalConfirmationMatch=finalConfirmationResponse.match(finalConfirmationQuestionPattern);
   const confirmationPrefix=finalConfirmationMatch?finalConfirmationResponse.slice(0,finalConfirmationMatch.index):finalConfirmationResponse;
   const otherQuestionBeforeFinalConfirmation=/(?:有没有|是否|能不能|可不可以|要不要|你身边(?:有没有|有谁)|谁(?:适合|可以|能)|什么样(?:的)?(?:人|关系|生活)|哪个(?:人|方面)|什么时候)/u.test(confirmationPrefix);
-  const asksStandaloneFinalConfirmation=!!finalConfirmationMatch&&finalConfirmationQuestionMarks===1&&!otherQuestionBeforeFinalConfirmation&&!reasksKnownAge&&!/个人意义设计手册/.test(finalConfirmationResponse);
+  const asksStandaloneFinalConfirmation=!!finalConfirmationMatch&&finalConfirmationQuestionMarks===1&&!otherQuestionBeforeFinalConfirmation&&!reasksKnownAge&&!/(?:^|\n)#\s*(?:《)?个人意义设计手册(?:》)?/.test(finalConfirmationResponse);
 
   const checks={
     personal_meaning_handbook_generated:{passed:!!handbookTurn,detail:{turn_index:handbookTurn?.index??null}},

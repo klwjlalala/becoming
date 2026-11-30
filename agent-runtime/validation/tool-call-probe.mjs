@@ -1,6 +1,7 @@
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {dirname,resolve} from 'node:path';
-import {Gateway} from '../agent.mjs';
+import {Gateway,Agent} from '../agent.mjs';
+import {Store} from '../store.mjs';
 import {CapabilityRegistry,runCapabilityLoop} from '../capabilities/registry.mjs';
 import {registerDefaultCapabilities} from '../capabilities/defaults.mjs';
 
@@ -49,6 +50,28 @@ try{
   report.checks.diagram_capability_discovery=diagram.events.some(event=>event.name==='discover_capabilities'&&event.status==='completed');
   report.checks.diagram_tool_executed=!!diagramEvent;
   if(!report.checks.diagram_capability_discovery)throw Error('The model did not dynamically discover diagram_create');
+  // Exercise the production Agent rather than forcing a named function.
+  const store=new Store(':memory:');
+  report.autonomous_visuals=[];
+  try{
+    const agent=new Agent(store,model,{capabilities:registry});
+    const cases=[
+      {id:'implicit_chart',input:'我最近四周读书时间分别是2、5、3、9小时。帮我分析变化，我希望一眼就能看出哪周变化最大，不要只报数字。',test:t=>t.content_blocks.some(b=>b.type==='chart'&&b.values.length===4&&b.values.every((v,i)=>v===[2,5,3,9][i]))},
+      {id:'implicit_diagram',input:'我发现熬夜导致第二天疲惫，疲惫导致拖延，拖延积压任务，积压任务又让我熬夜。帮我把这个循环理清，我想一眼看到各个环节如何相互影响。',test:t=>t.content_blocks.some(b=>b.type==='diagram'&&b.nodes.length>=4&&b.edges.length>=4)},
+      {id:'plain_conversation',input:'今天下班很累，我只想随便聊两句，不想分析，也不需要建议。',test:t=>t.content_blocks.length===0&&(t.event.capabilities||[]).length===0},
+      {id:'no_fabricated_scores',input:'我喜欢阅读、园艺、散步，但从来没记录次数或时间。帮我简单梳理这三种兴趣可能给我带来的不同体验，不要给我编造数据。',test:t=>!t.content_blocks.some(b=>b.type==='chart')}
+    ];
+    for(const item of cases){
+      const conversation=store.createConversation(item.id).id;
+      const turn=await agent.reply(item.input,conversation);
+      const persisted=store.turn(turn.id);
+      const passed=item.test(turn)&&turn.event.capabilities.every(e=>e.status==='completed')&&JSON.stringify(persisted.content_blocks)===JSON.stringify(turn.content_blocks);
+      report.autonomous_visuals.push({id:item.id,passed,answer:turn.assistant,blocks:turn.content_blocks,events:turn.event.capabilities});
+      console.log('Autonomous visual case '+item.id+': '+(passed?'passed':'needs_review'));
+    }
+    report.checks.autonomous_visual_selection=report.autonomous_visuals.every(c=>c.passed);
+  }finally{store.close();}
+  if(!report.checks.autonomous_visual_selection)throw Error('Autonomous visual selection needs review');
   report.status='supported';
 }catch(error){
   report.status='unsupported_or_incompatible';

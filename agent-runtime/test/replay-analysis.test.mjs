@@ -132,3 +132,12 @@ test('standalone final confirmation rejects a second question clause even withou
   const result=analyzeReplay(turns);
   assert.equal(result.checks.standalone_final_confirmation_was_requested.passed,false);
 });
+
+test('mentioning the forthcoming handbook is not premature delivery',()=>{
+  const turns=[
+    {index:0,kind:'initial_instruction',assistant:'开始探索'},
+    {index:1,kind:'replayed_user_turn',user:'我的生活目标',assistant:'在我整理《个人意义设计手册》之前，你还有想补充或修正的内容吗？'},
+    {index:2,kind:'replayed_user_turn',user:'没有了',assistant:handbook}
+  ];
+  assert.equal(analyzeReplay(turns).checks.standalone_final_confirmation_was_requested.passed,true);
+});

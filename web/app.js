@@ -193,6 +193,27 @@ function renderContentBlocks(container,blocks=[]){
     }
   }
 }
+function renderAssistantContent(container,text,blocks=[]){
+  const placed=[],trailing=[];
+  for(const block of blocks){
+    const offset=block?.text_offset;
+    // Split only at a paragraph boundary, never inside a fenced code block.
+    const boundary=Number.isInteger(offset)&&offset>0&&offset<text.length&&/^\s*\n\s*\n/.test(text.slice(offset));
+    const prefix=boundary?text.slice(0,offset):'';
+    const insideFence=boundary&&(prefix.match(/^\s*```/gm)||[]).length%2!==0;
+    if(boundary&&!insideFence)placed.push(block);else trailing.push(block);
+  }
+  placed.sort((a,b)=>a.text_offset-b.text_offset);
+  let cursor=0;
+  for(const block of placed){
+    const segment=text.slice(cursor,block.text_offset).trim();
+    if(segment)container.append(renderMarkdown(segment));
+    renderContentBlocks(container,[block]);cursor=block.text_offset;
+  }
+  const rest=text.slice(cursor).trim();
+  if(rest)container.append(renderMarkdown(rest));
+  renderContentBlocks(container,trailing);
+}
 function createMessage(role,text,turnId=null,createdAt=null,contentBlocks=[]){
   const row=document.createElement('article');row.className='message-row '+role;
   if(turnId)row.dataset.turnId=turnId;
@@ -204,7 +225,7 @@ function createMessage(role,text,turnId=null,createdAt=null,contentBlocks=[]){
   const time=document.createElement('time');time.className='message-time';time.textContent=formatTime(createdAt);
   meta.append(name,time);
   const bubble=document.createElement('div');bubble.className='message-bubble';bubble.dataset.copyText=text||'';
-  if(role==='assistant'){bubble.append(renderMarkdown(text||''));renderContentBlocks(bubble,contentBlocks);}else bubble.textContent=text||'';
+  if(role==='assistant'){renderAssistantContent(bubble,text||'',contentBlocks);}else bubble.textContent=text||'';
   body.append(meta,bubble);
   const actions=document.createElement('div');actions.className='message-actions';
   if(role==='assistant'){
