@@ -1,6 +1,6 @@
 # Node agent migration — revised scope
 
-The main branch remains the reference implementation. The current development branch is intentionally local-first and single-user. Python is ONLY a stateless LLM forwarding service; no account, billing, server DB, sync, payments or new growth features in this phase. Never expose the unauthenticated development gateway to the public Internet.
+Since 0.1.0, the Node/Python/Web runtime is the main product development baseline. The legacy Python companion remains a behavioral reference. The current runtime is intentionally local-first and single-user. Python is ONLY a stateless LLM forwarding service; no account, billing, server DB, sync, payments or new growth features in this phase. Never expose the unauthenticated development gateway to the public Internet.
 
 ## Run (Python 3.11+, Node 22.13+)
 
@@ -22,7 +22,7 @@ Open http://127.0.0.1:4310. Configure the provider only in Python. The Node gate
 
 - Ported: conversation history, companion/self-exploration/guidance system prompts, default lexical long-memory retrieval, optional V1 semantic selection, source-quote validation, credential guard, slot dedupe/revision, exact-slot forget/allow, idempotent receipts, atomic turn+job enqueue, finite background retries and startup recovery.
 - Personal understanding migration: original schema/policies, proposal reference validation, evidence, claim versions, revision operations, confirmation handling, retrieval, durable internal jobs, and source-deletion trigger are now wired into the runtime. Complete parity with the original Python evaluation and regression suite is NOT established.
-- Not yet ported: complete regression parity. These are existing capabilities, not authorization to add new business functionality. No real-model quality pass is claimed.
+- Not yet ported: complete regression parity. These are existing capabilities, not authorization to add new business functionality. See the later functional acceptance checkpoint and documented qualitative limitations.
 - This checkpoint uses single-process/multi-conversation Node; previous prototype's sync code and server DB have been removed from the active runtime. Legacy Python packages/tests remain as behavioral references.
 - Tests: npm --prefix agent-runtime test; python -m pip install httpx; python -m unittest server.test_gateway -v; python server/smoke_local.py. HTTP smoke uses a local fake upstream provider, not paid inference.
 

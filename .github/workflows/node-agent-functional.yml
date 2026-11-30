@@ -4,6 +4,8 @@ name: Node agent deterministic tests
 on:
   push:
     branches:
+      - main
+      - 'release/**'
       - feat/agent-capabilities-v1
       - feat/meaning-design-entry-v1
     paths:
