@@ -10,7 +10,7 @@
 - [探索分支 Node 与 Chromium 回归](https://github.com/klwjlalala/becoming/actions/runs/46379318994)：通过。
 - [Python 功能回归](https://github.com/klwjlalala/becoming/actions/runs/46379318706)：通过。
 - 用户已接受日常聊天与人生意义探索实际体验，并确认 Issue #17 修复。
-- Issue #14 的原始私人 HTML 固定回放此前未完全通过；合成多轮场景和视觉专项有通过记录。根据本次用户确认结束基础阶段，保留原始回放的已知质量限制，不宣称所有模型、所有输入都通过。完整私人记录不纳入公开仓库。
+- Issue #14 的原始私人 HTML 固定回放此前未完全通过；合成固定多轮场景和视觉专项有通过记录；[最新动态访谈验收](https://github.com/klwjlalala/becoming/actions/runs/46329854742) 的主题覆盖、确认时机、补充约束、事实一致性均通过，但手册为 4969 字符（低于 5000）且开场重复，因此动态验收仍为 needs_review。根据本次用户确认结束基础阶段，保留原始回放的已知质量限制，不宣称所有模型、所有输入都通过。完整私人记录不纳入公开仓库。
 
 ## 非发布范围和后续
 
