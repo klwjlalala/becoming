@@ -187,7 +187,7 @@ export class Agent{
     const text=input.trim();
     const run=this.tail.then(async()=>{
       if(signal?.aborted)throw aborted();
-      if(requestId){const prior=this.store.requestTurn(requestId);if(prior){if(prior.conversation_id!==conversationId||prior.user!==text)throw Error('Request ID belongs to another input');return prior;}}
+      if(requestId){const prior=this.store.requestTurn(requestId);if(prior){if(prior.conversation_id!==conversationId)throw Error('Request ID belongs to another conversation');return prior;}}
       this.store.requireConversation(conversationId);
       if(CLEAR_INSTRUCTIONS.test(text)){
         const cleared=this.store.clearInstructions(conversationId);
