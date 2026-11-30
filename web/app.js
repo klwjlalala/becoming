@@ -143,6 +143,22 @@ function renderChartBlock(block){
   }
   figure.append(svg);return figure;
 }
+function diagramEdgeGeometry(from,to,boxW,boxH,horizontal,gap,width,height,lane){
+  const x1=from.x+boxW/2,y1=from.y+boxH/2,x2=to.x+boxW/2,y2=to.y+boxH/2;
+  const forward=horizontal?to.x-from.x===boxW+gap:to.y-from.y===boxH+gap;
+  if(forward){
+    return horizontal
+      ?{d:`M ${from.x+boxW} ${y1} L ${to.x-3} ${y2}`,labelX:(from.x+boxW+to.x)/2,labelY:y1-8,anchor:'middle'}
+      :{d:`M ${x1} ${from.y+boxH} L ${x2} ${to.y-3}`,labelX:x1+9,labelY:(from.y+boxH+to.y)/2+4,anchor:'start'};
+  }
+  // Route reverse and skipped-node edges outside the row/column rather than through nodes.
+  if(horizontal){
+    const y=height-20-(lane%4)*13;
+    return {d:`M ${x1} ${from.y+boxH} L ${x1} ${y} L ${x2} ${y} L ${x2} ${to.y+boxH+3}`,labelX:(x1+x2)/2,labelY:y-5,anchor:'middle'};
+  }
+  const x=width-22-(lane%4)*24;
+  return {d:`M ${from.x+boxW} ${y1} L ${x} ${y1} L ${x} ${y2} L ${to.x+boxW+3} ${y2}`,labelX:x-7,labelY:(y1+y2)/2-6,anchor:'end'};
+}
 function renderDiagramBlock(block){
   const nodes=Array.isArray(block.nodes)?block.nodes:[],edges=Array.isArray(block.edges)?block.edges:[];
   if(nodes.length<2||nodes.length>10)return null;
@@ -156,11 +172,12 @@ function renderDiagramBlock(block){
   const defs=svgNode('defs'),markerId='diagram-arrow-'+crypto.randomUUID().replace(/-/g,'');
   const marker=svgNode('marker',{id:markerId,markerWidth:8,markerHeight:8,refX:7,refY:4,orient:'auto',markerUnits:'strokeWidth'});
   marker.append(svgNode('path',{d:'M0,0 L8,4 L0,8 Z',class:'agent-diagram-arrow'}));defs.append(marker);svg.append(defs);
+  let lane=0;
   for(const edge of edges){
     const from=positions.get(edge.from),to=positions.get(edge.to);if(!from||!to)continue;
-    const x1=from.x+boxW/2,y1=from.y+boxH/2,x2=to.x+boxW/2,y2=to.y+boxH/2;
-    svg.append(svgNode('line',{x1,y1,x2,y2,class:'agent-diagram-edge','marker-end':`url(#${markerId})`}));
-    if(edge.label){const label=svgNode('text',{x:(x1+x2)/2,y:(y1+y2)/2-8,'text-anchor':'middle',class:'agent-diagram-edge-label'});label.textContent=String(edge.label).slice(0,40);svg.append(label);}
+    const route=diagramEdgeGeometry(from,to,boxW,boxH,horizontal,gap,width,height,lane++);
+    svg.append(svgNode('path',{d:route.d,fill:'none','stroke-linejoin':'round',class:'agent-diagram-edge','marker-end':`url(#${markerId})`}));
+    if(edge.label){const label=svgNode('text',{x:route.labelX,y:route.labelY,'text-anchor':route.anchor,class:'agent-diagram-edge-label'});label.textContent=String(edge.label).slice(0,40);svg.append(label);}
   }
   for(const node of nodes){
     const pos=positions.get(node.id),group=svgNode('g',{class:'agent-diagram-node-group'});
