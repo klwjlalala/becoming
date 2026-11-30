@@ -541,7 +541,7 @@ async function openExplorations(){
 }
 async function newExploration(){
   if(state.busy)return;
-  const buttons=[$('meaning-first'),$('exploration-new')];
+  const buttons=[welcomeNode.querySelector('#meaning-first'),$('exploration-new')].filter(Boolean);
   if(buttons.some(b=>b.disabled))return;
   buttons.forEach(b=>b.disabled=true);
   try{const {exploration}=await api('/api/meaning-explorations',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});goExploration(exploration.id,true);}
