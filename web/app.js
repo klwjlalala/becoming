@@ -2,7 +2,7 @@ const $ = id => document.getElementById(id);
 const welcomeNode = $('welcome');
 const explorationId=new URLSearchParams(location.search).get('exploration');
 const explorationPath=path=>explorationId?path+(path.includes('?')?'&':'?')+'exploration='+encodeURIComponent(explorationId):path;
-const goExploration=id=>{location.href='/?exploration='+encodeURIComponent(id);};
+const goExploration=(id,start=false)=>{location.href='/?exploration='+encodeURIComponent(id)+(start?'#start':'');};
 const MEANING_START='开始人生意义探索';
 const state = {turns:[],before:null,hasMore:false,pendingGrowth:null,busy:false,controller:null,demo:false};
 
@@ -544,7 +544,7 @@ async function newExploration(){
   const buttons=[$('meaning-first'),$('exploration-new')];
   if(buttons.some(b=>b.disabled))return;
   buttons.forEach(b=>b.disabled=true);
-  try{const {exploration}=await api('/api/meaning-explorations',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});goExploration(exploration.id);}
+  try{const {exploration}=await api('/api/meaning-explorations',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});goExploration(exploration.id,true);}
   catch(error){toast(error.message);buttons.forEach(b=>b.disabled=false);}
 }
 $('exploration-open').addEventListener('click',openExplorations);
@@ -587,6 +587,11 @@ $('more-button').addEventListener('click',()=>toast(explorationId?'本次探索�
 $('theme-toggle').addEventListener('click',()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark'));
 setTheme(localStorage.getItem('becoming-theme')||'light');
 resizeComposer();
-loadHistory({scroll:true}).catch(error=>toast(error.message));
+loadHistory({scroll:true}).then(()=>{
+  if(explorationId&&location.hash==='#start'){
+    history.replaceState(null,'',location.pathname+location.search);
+    if(!state.turns.length&&!state.busy)sendMessage(MEANING_START);
+  }
+}).catch(error=>toast(error.message));
 void updateStatus();
 setInterval(()=>void updateStatus(),15000);
