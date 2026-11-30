@@ -6,6 +6,7 @@ on:
     branches:
       - feat/agent-capabilities-v1
       - feat/meaning-design-entry-v1
+      - feat/about-me-v1
     paths:
       - 'agent-runtime/**'
       - 'web/**'
@@ -44,3 +45,5 @@ jobs:
           python -m playwright install --with-deps chromium
       - name: Run browser exploration regression
         run: python agent-runtime/validation/exploration-browser.py
+      - name: Run About Me browser regression
+        run: python agent-runtime/validation/about-browser.py

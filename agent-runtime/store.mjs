@@ -9,6 +9,7 @@ export class Store {
       INSERT OR IGNORE INTO conversations VALUES('default','长期会话',CURRENT_TIMESTAMP);
       CREATE TABLE IF NOT EXISTS meaning_explorations(conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE);
       CREATE TABLE IF NOT EXISTS turns(id TEXT PRIMARY KEY,user TEXT NOT NULL,assistant TEXT NOT NULL,assistant_blocks TEXT NOT NULL DEFAULT '[]',created_at TEXT NOT NULL,conversation_id TEXT NOT NULL DEFAULT 'default' REFERENCES conversations(id) ON DELETE CASCADE);
+      CREATE TABLE IF NOT EXISTS saved_meaning_results(turn_id TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE,saved_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS conversation_instructions(conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,content TEXT NOT NULL CHECK(length(trim(content))>0 AND length(content)<=16000),source_turn_id TEXT REFERENCES turns(id) ON DELETE SET NULL,version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS conversation_instruction_sources(conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,source_turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,created_at TEXT NOT NULL,PRIMARY KEY(conversation_id,source_turn_id));
       CREATE TABLE IF NOT EXISTS turn_requests(request_id TEXT PRIMARY KEY,turn_id TEXT NOT NULL UNIQUE REFERENCES turns(id) ON DELETE CASCADE);
@@ -33,6 +34,18 @@ export class Store {
   createMeaningExploration(){return this.transaction(()=>{const c=this.createConversation('人生意义探索');this.db.prepare('INSERT INTO meaning_explorations VALUES(?)').run(c.id);return c;});}
   isMeaningExploration(id){return !!this.db.prepare('SELECT 1 FROM meaning_explorations WHERE conversation_id=?').get(id);}
   meaningExplorations(){return this.db.prepare('SELECT c.*, (SELECT COUNT(*) FROM turns t WHERE t.conversation_id=c.id) AS turn_count FROM meaning_explorations e JOIN conversations c ON c.id=e.conversation_id ORDER BY c.created_at DESC,c.id DESC').all();}
+  saveMeaningResult(turnId,saved=true){
+    return this.transaction(()=>{
+      const turn=this.turn(turnId);
+      if(!turn||!this.isMeaningExploration(turn.conversation_id)||!turn.assistant.trim())return null;
+      if(saved)this.db.prepare('INSERT OR IGNORE INTO saved_meaning_results VALUES(?,?)').run(turnId,new Date().toISOString());
+      else this.db.prepare('DELETE FROM saved_meaning_results WHERE turn_id=?').run(turnId);
+      return {turn_id:turnId,saved};
+    });
+  }
+  savedMeaningResults(){
+    return this.db.prepare('SELECT t.id AS turn_id,t.conversation_id,t.created_at,substr(t.assistant,1,220) AS preview,s.saved_at FROM saved_meaning_results s JOIN turns t ON t.id=s.turn_id ORDER BY s.saved_at DESC,t.rowid DESC').all();
+  }
   requireConversation(id){if(typeof id!=='string'||!this.db.prepare('SELECT 1 FROM conversations WHERE id=?').get(id))throw Error('Unknown conversation');}
   getInstructions(conversationId='default'){this.requireConversation(conversationId);return this.db.prepare('SELECT conversation_id,content,source_turn_id,version,created_at,updated_at FROM conversation_instructions WHERE conversation_id=?').get(conversationId)||null;}
   clearInstructions(conversationId='default'){this.requireConversation(conversationId);return this.db.prepare('DELETE FROM conversation_instructions WHERE conversation_id=?').run(conversationId).changes>0;}

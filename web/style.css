@@ -205,3 +205,29 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px soli
 #exploration-open,#exploration-back{white-space:nowrap;font-size:12px}
 [hidden]{display:none!important}
 @media(max-width:600px){#exploration-open,#exploration-back{font-size:10px;padding:6px}.topbar-actions{gap:4px}.meaning-intro{margin-top:16px;padding:12px}}
+
+/* About me: source-grounded, read-only personal understanding */
+.about-scroll{flex:1;min-height:0;overflow:auto;padding:36px clamp(18px,5vw,64px) 64px}
+.about-inner{max-width:1000px;margin:0 auto}
+.about-hero{padding:28px 30px;border:1px solid var(--line);border-radius:22px;background:linear-gradient(130deg,var(--accent-soft),var(--surface));margin-bottom:20px}
+.about-hero h2{font-size:clamp(23px,3vw,33px);margin:10px 0;font-weight:650}
+.about-hero p,.about-section-heading p,.about-note{color:var(--muted);font-size:13px;line-height:1.75;margin:8px 0}
+.about-status{font-size:12px;color:var(--muted);margin:12px 0}
+.about-tabs{display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:12px}
+.about-tabs button,.about-button{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:9px 13px;cursor:pointer;font-size:13px}
+.about-tabs button.selected{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-strong)}
+.about-section-heading{margin:26px 0 14px}.about-section-heading h2{font-size:18px;margin:0}
+.about-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,285px),1fr));gap:14px}
+.about-card{background:var(--surface);border:1px solid var(--line);border-radius:15px;padding:19px;min-width:0;overflow-wrap:anywhere}
+.about-card h3{font-size:15px;line-height:1.7;margin:8px 0;font-weight:650;white-space:pre-wrap}
+.about-meta{font-size:11px;color:var(--muted);line-height:1.7}
+.about-copy,.about-evidence p{font-size:13px;line-height:1.7;white-space:pre-wrap}
+.about-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:12px}
+.about-link{color:var(--accent-strong);font-size:13px;text-decoration:underline;text-underline-offset:3px}
+.about-empty{padding:24px;color:var(--muted);background:var(--surface-soft);border-radius:12px;font-size:13px;line-height:1.8;margin:10px 0 18px}
+.about-filter{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 16px}
+.about-filter>input{min-width:0;flex:1;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:10px;padding:9px 12px}
+.about-check{font-size:12px;color:var(--muted);display:flex;gap:6px;align-items:center}
+.about-note{margin-top:32px}.about-detail-body{max-height:60vh;overflow:auto;display:grid;gap:12px}
+.about-evidence{border-left:2px solid var(--accent);padding:8px 12px;margin:14px 0;background:var(--surface-soft)}
+@media(max-width:600px){.about-scroll{padding:20px 14px 100px}.about-hero{padding:20px}.about-tabs button{padding:8px 10px;font-size:12px}}

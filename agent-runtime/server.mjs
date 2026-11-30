@@ -1,3 +1,4 @@
+import {aboutOverview,claimHistory} from './about.mjs';
 import {createServer} from 'node:http';
 import {readFileSync,mkdirSync} from 'node:fs';
 import {resolve,dirname} from 'node:path';
@@ -30,7 +31,7 @@ const capabilities=registerDefaultCapabilities({registry:new CapabilityRegistry(
 const agent=new Agent(store,gateway,{memory,understanding,growth,capabilities});
 const worker=new BackgroundWorker(store,{'long_memory.extract':id=>{if(!memory)throw Error('Memory disabled');return memory.extract(id);},'personal_understanding.process':id=>{if(!understanding)throw Error('Understanding disabled');return understanding.processTurn(id);}});
 setInterval(()=>{worker.tick().catch(()=>console.error('Background worker tick failed'));},1000).unref();
-const assets=new Map([['/',['text/html; charset=utf-8','index.html']],['/app.js',['text/javascript; charset=utf-8','app.js']],['/style.css',['text/css; charset=utf-8','style.css']]]);
+const assets=new Map([['/about',['text/html; charset=utf-8','about.html']],['/about.js',['text/javascript; charset=utf-8','about.js']],['/',['text/html; charset=utf-8','index.html']],['/app.js',['text/javascript; charset=utf-8','app.js']],['/style.css',['text/css; charset=utf-8','style.css']]]);
 function json(res,status,body){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(body));}
 function event(res,name,data){if(!res.destroyed&&!res.writableEnded)res.write('event: '+name+'\ndata: '+JSON.stringify(data)+'\n\n');}
 async function body(req){
@@ -50,6 +51,23 @@ createServer(async(req,res)=>{
   }
   if(req.method==='GET'&&assets.has(p)){
     const [type,file]=assets.get(p);res.writeHead(200,{'Content-Type':type,'Cache-Control':'no-store'});return res.end(readFileSync(new URL('../web/'+file,import.meta.url)));
+  }
+  if(req.method==='GET'&&p==='/api/about'){
+    try{return json(res,200,aboutOverview(store,memory,understanding));}catch{return json(res,500,{error:'无法读取个人记录'});}
+  }
+  if(req.method==='GET'&&p.startsWith('/api/about/claims/')){
+    const id=p.slice('/api/about/claims/'.length);
+    if(!/^[a-f0-9]{32}$/.test(id))return json(res,400,{error:'Invalid claim ID'});
+    try{const versions=claimHistory(store,understanding,id);return versions?json(res,200,{versions}):json(res,404,{error:'理解记录不存在'});}catch{return json(res,500,{error:'无法读取理解历史'});}
+  }
+  if(req.method==='POST'&&p==='/api/about/saved-results'){
+    if(req.headers.origin!=='http://'+host||!req.headers['content-type']?.startsWith('application/json'))return json(res,403,{error:'Invalid request origin'});
+    try{
+      const b=await body(req);
+      if(typeof b.turn_id!=='string'||!/^[0-9a-f-]{36}$/i.test(b.turn_id)||typeof b.saved!=='boolean')return json(res,400,{error:'Invalid result'});
+      const result=store.saveMeaningResult(b.turn_id,b.saved);
+      return result?json(res,200,result):json(res,404,{error:'探索回复不存在'});
+    }catch{return json(res,400,{error:'无法保存探索成果'});}
   }
   if(p==='/api/meaning-explorations'){
     if(req.method==='GET')return json(res,200,{explorations:store.meaningExplorations()});

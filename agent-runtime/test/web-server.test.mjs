@@ -91,6 +91,22 @@ test('Web shell serves one long conversation with streamed chat and idempotent r
     assert.equal((await fetch(base+'/api/meaning-explorations').then(r=>r.json())).explorations[0].turn_count,1);
     assert.equal((await fetch(base+'/api/requests/'+start.request_id).then(r=>r.json())).turn,null);
     assert.equal((await fetch(base+'/api/history?exploration=unknown')).status,404);
+    assert.equal((await fetch(base+'/about')).status,200);
+    const about=await fetch(base+'/api/about').then(r=>r.json());
+    assert.equal(about.explorations.length,1);
+    assert.equal(about.memories.length,0);assert.equal(about.claims.length,0);
+    const source=(await fetch(base+'/api/history'+q).then(r=>r.json())).turns[0];
+    const save=(id,saved)=>fetch(base+'/api/about/saved-results',{method:'POST',headers,body:JSON.stringify({turn_id:id,saved})});
+    assert.equal((await save(history.turns[0].id,true)).status,404);
+    assert.equal((await save(source.id,true)).status,200);
+    assert.equal((await save(source.id,true)).status,200);
+    const after=await fetch(base+'/api/about').then(r=>r.json());
+    assert.equal(after.saved_results.length,1);assert.equal(after.saved_results[0].turn_id,source.id);
+    assert.equal((await save(source.id,false)).status,200);
+    assert.equal((await fetch(base+'/api/about').then(r=>r.json())).saved_results.length,0);
+    assert.equal((await fetch(base+'/api/history'+q).then(r=>r.json())).turns.length,1);
+    assert.equal((await fetch(base+'/api/about/claims/bad')).status,400);
+    assert.equal((await fetch(base+'/api/about/claims/'+'a'.repeat(32))).status,404);
   }finally{
     child.kill('SIGTERM');
     await new Promise(resolve=>setTimeout(resolve,80));

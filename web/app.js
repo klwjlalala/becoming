@@ -255,6 +255,14 @@ function createMessage(role,text,turnId=null,createdAt=null,contentBlocks=[]){
       catch{toast('当前环境无法访问剪贴板');}
     }));
   }
+  if(role==='assistant'&&explorationId&&turnId){
+    const save=makeButton('收藏到关于我','message-action',async()=>{
+      save.disabled=true;
+      try{await api('/api/about/saved-results',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({turn_id:turnId,saved:true})});save.textContent='已收藏';toast('已收藏到关于我');}
+      catch(error){toast(error.message);save.disabled=false;}
+    });
+    actions.append(save);
+  }
   body.append(actions);
   if(role==='assistant')row.append(avatar,body);else row.append(body,avatar);
   return {row,bubble,meta,actions};
@@ -579,6 +587,7 @@ document.querySelectorAll('[data-prompt]').forEach(button=>button.addEventListen
   $('message').value=button.dataset.prompt;resizeComposer();$('message').focus();
 }));
 document.querySelectorAll('[data-nav]').forEach(button=>button.addEventListener('click',()=>{
+  if(button.dataset.nav==='about'){if(state.busy){toast('请先结束或停止当前回复');return;}location.href='/about';return;}
   if(button.dataset.nav==='friend'&&explorationId&&!state.busy){location.href='/';return;}
   if(button.dataset.nav!=='friend')toast('这个空间将在后续阶段开放');
 }));
@@ -587,7 +596,13 @@ $('more-button').addEventListener('click',()=>toast(explorationId?'本次探索�
 $('theme-toggle').addEventListener('click',()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark'));
 setTheme(localStorage.getItem('becoming-theme')||'light');
 resizeComposer();
-loadHistory({scroll:true}).then(()=>{
+const initialAround=new URLSearchParams(location.search).get('around');
+loadHistory({scroll:!initialAround,around:initialAround}).then(()=>{
+  if(initialAround){const u=new URL(location.href);u.searchParams.delete('around');history.replaceState(null,'',u.pathname+u.search+u.hash);}
+  if(!explorationId){
+    const draft=sessionStorage.getItem('becoming-about-correction');
+    if(draft!==null){sessionStorage.removeItem('becoming-about-correction');$('message').value=draft.slice(0,16000);resizeComposer();$('message').focus();}
+  }
   if(explorationId&&location.hash==='#start'){
     history.replaceState(null,'',location.pathname+location.search);
     if(!state.turns.length&&!state.busy)sendMessage(MEANING_START);

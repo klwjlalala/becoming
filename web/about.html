@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>关于我 · 成为更好的自己</title><link rel="stylesheet" href="/style.css"></head>
+<body><div class="app-shell">
+    <aside class="sidebar" aria-label="主导航">
+      <a class="brand" href="/" aria-label="成为更好的自己首页">
+        <span class="brand-mark" aria-hidden="true">✦</span>
+        <span class="brand-copy"><strong>成为更好的自己</strong><small>GROW AT YOUR OWN PACE</small></span>
+      </a>
+      <nav class="primary-nav">
+        <button class="nav-item" type="button" data-nav="friend">
+          <span class="nav-icon" aria-hidden="true">◉</span><span class="nav-label">AI 好友</span>
+        </button>
+        <button class="nav-item" type="button" data-nav="actions" aria-disabled="true" title="后续阶段开放">
+          <span class="nav-icon" aria-hidden="true">☷</span><span class="nav-label">我的行动</span><span class="nav-soon">后续</span>
+        </button>
+        <button class="nav-item active" type="button" data-nav="about" aria-current="page">
+          <span class="nav-icon" aria-hidden="true">◎</span><span class="nav-label">关于我</span><span class="nav-indicator"></span>
+        </button>
+      </nav>
+      <div class="sidebar-bottom">
+        <button class="utility-button" id="theme-toggle" type="button"><span class="nav-icon" aria-hidden="true">◐</span><span class="nav-label">切换外观</span></button>
+        <button class="utility-button" id="settings-button" type="button"><span class="nav-icon" aria-hidden="true">⚙</span><span class="nav-label">设置</span></button>
+        <div class="sidebar-caption"><span class="status-dot"></span><span>本地个人记录</span></div>
+      </div>
+    </aside>
+
+
+<main class="main-panel"><header class="topbar"><div class="page-heading"><div class="eyebrow">GET TO KNOW YOURSELF</div><div class="heading-line"><h1>关于我</h1></div></div><div class="topbar-actions"><button id="about-refresh" class="icon-button" type="button">刷新记录</button><button id="about-theme" class="icon-button" type="button">切换外观</button></div></header>
+<div class="about-scroll"><div class="about-inner">
+<section class="about-hero"><div class="eyebrow">A PORTRAIT IN PROGRESS</div><h2>认识自己，不是定义自己。</h2><p>这里收藏你走过的探索、曾经表达的想法，以及 AI 从交流中逐渐形成的认识。你始终拥有对自己的解释权。</p></section>
+<div id="about-status" class="about-status" role="status" aria-live="polite">正在读取本地记录…</div>
+<nav class="about-tabs" aria-label="关于我分类"><button type="button" data-tab="explore" class="selected" aria-pressed="true">人生探索</button><button type="button" data-tab="memories" aria-pressed="false">我的表达</button><button type="button" data-tab="claims" aria-pressed="false">AI 对我的理解</button></nav>
+<div id="about-content" aria-live="polite"></div>
+<p class="about-note">数据保存在本地，AI 整理可能稍有延迟。这里不是人格测评；历史信息不一定代表现在。纠正理解会通过普通聊天提交，由现有记忆机制处理。</p>
+</div></div><div id="toast" class="toast" role="status"></div></main></div>
+<dialog id="about-detail" class="search-dialog"><div class="search-panel"><div class="dialog-heading"><div><span class="dialog-kicker">EVIDENCE &amp; HISTORY</span><h2>理解依据与历史</h2></div><button id="about-close" class="dialog-close" type="button" aria-label="关闭">×</button></div><div id="about-detail-body" class="about-detail-body" aria-live="polite"></div></div></dialog>
+<script type="module" src="/about.js"></script></body></html>
