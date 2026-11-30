@@ -5,12 +5,15 @@ on:
   push:
     branches:
       - feat/agent-capabilities-v1
+      - feat/meaning-design-entry-v1
     paths:
       - 'agent-runtime/**'
+      - 'web/**'
       - '.github/workflows/node-agent-functional.yml'
   pull_request:
     paths:
       - 'agent-runtime/**'
+      - 'web/**'
       - '.github/workflows/node-agent-functional.yml'
 
 permissions:
@@ -31,3 +34,13 @@ jobs:
         run: node --check agent-runtime/server.mjs && node --check web/app.js && node --check agent-runtime/validation/replay-html.mjs && node --check agent-runtime/validation/html-replay-parser.mjs && node --check agent-runtime/validation/meaning-design-acceptance.mjs && node --check agent-runtime/validation/meaning-design-adaptive.mjs && node --check agent-runtime/validation/tool-call-probe.mjs && node --check agent-runtime/prompt.mjs
       - name: Run Node agent tests
         run: npm --prefix agent-runtime test
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install browser test dependencies
+        run: |
+          python -m pip install playwright==1.51.0
+          python -m playwright install --with-deps chromium
+      - name: Run browser exploration regression
+        run: python agent-runtime/validation/exploration-browser.py
