@@ -6,6 +6,12 @@ const state = {section:'future',chatOpen:false,selectedGoal:null,learning:[],pas
 function esc(value){
   return String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 }
+function dateValue(value){
+  if(!value)return 0;
+  const normalized=typeof value==='string'&&/^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$/.test(value)?value.replace(' ','T')+'Z':value;
+  const timestamp=new Date(normalized).getTime();
+  return Number.isNaN(timestamp)?0:timestamp;
+}
 function dateText(value){
   if(!value)return '时间未知';
   const normalized=typeof value==='string'&&/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)?value.replace(' ','T')+'Z':value;
@@ -245,6 +251,7 @@ async function renderPast(){
     <div class="product-page">
       <section class="module-intro"><h2>过去</h2><p>回看学习、练习和目标推进中的变化。</p></section>
       <section class="product-grid three-columns history-stats" id="history-stats"><div class="stat-card">正在整理记录…</div></section>
+      <section class="product-section"><div class="section-heading"><h3>最近的片段</h3><span class="section-description">留下来的笔记与过程记录</span></div><div id="past-timeline" class="history-timeline"><div class="empty-inline">正在整理记录…</div></div></section>
       <section class="product-card analysis-card"><div class="card-heading">${cardIcon('message','blue')}<h3>从经历中发现线索</h3></div><p>提出一个问题，让智能体结合你的记录一起回顾。</p><form id="past-analysis-form" class="stack-form"><label for="past-analysis-question">你想分析的问题</label><textarea id="past-analysis-question" rows="2" maxlength="1000" placeholder="例如：回顾最近的学习和修炼，我有哪些变化？"></textarea><button class="primary-button" type="submit">结合我的记录进行分析</button></form></section>
       <section class="product-section"><div class="section-heading"><h3>学习记录</h3></div><div id="past-learning" class="history-list"></div></section>
       <section class="product-section"><div class="section-heading"><h3>修炼记录</h3></div><div id="past-practice" class="history-list"></div></section>
@@ -256,6 +263,20 @@ async function renderPast(){
     const data=await api('/api/past');state.past=data;
     const learning=data.learning_records||[],practice=data.practice_records||[],goals=data.goals||[],explorations=data.meaning_explorations||[];
     $('history-stats').innerHTML=[['学习主题',learning.length,'已保存的学习记录'],['修炼练习',practice.length,'实际完成的练习'],['目标与探索',goals.length+explorations.length,'目标及人生探索']].map(([label,count,description])=>`<div class="stat-card"><strong>${count}</strong><span>${label}</span><small>${description}</small></div>`).join('');
+    const moments=[];
+    for(const item of learning){
+      const note=(item.notes||'').trim(),intention=(item.intention||'').trim();
+      if(note||intention)moments.push({at:item.created_at,kind:'学习',title:item.topic,text:note||intention});
+    }
+    for(const item of practice)moments.push({at:item.completed_at||item.created_at,kind:'练习',title:item.title,text:'完成 '+durationText(item.completed_seconds)+' 的练习'});
+    for(const goal of goals){
+      for(const item of goal.entries||[]){
+        if(item.kind==='reflection'||item.status==='done')moments.push({at:item.created_at,kind:item.kind==='reflection'?'反思':'行动',title:goal.text,text:item.text});
+      }
+    }
+    for(const item of explorations)moments.push({at:item.created_at,kind:'探索',title:'人生意义探索',text:item.turn_count+' 轮交流'});
+    moments.sort((a,b)=>dateValue(b.at)-dateValue(a.at));
+    $('past-timeline').innerHTML=moments.length?moments.slice(0,12).map(item=>`<article class="history-moment"><div class="history-moment-meta"><span>${esc(item.kind)}</span><time>${dateText(item.at)}</time></div><strong>${esc(item.title)}</strong><p>${esc(item.text)}</p></article>`).join(''):'<div class="empty-inline">留下的学习笔记、练习和过程反思会出现在这里。</div>';
     $('past-learning').innerHTML=learning.length?learning.map(item=>`<details class="history-goal history-learning"><summary><span><strong>${esc(item.topic)}</strong><small>${statusLabel(item.status)} · ${dateText(item.created_at)}</small></span><span class="history-goal-count">查看详情</span></summary><div class="history-goal-body"><div><b>学习目标</b><p>${esc(item.intention||'未设置')}</p></div><div><b>学习笔记</b><p>${esc(item.notes||'尚未记录')}</p></div></div></details>`).join(''):'<div class="empty-inline">还没有学习记录。</div>';
     $('past-practice').innerHTML=practice.length?practice.map(item=>`<article class="history-row"><div><strong>${esc(item.title)}</strong><p>完成 ${durationText(item.completed_seconds)} · 计划 ${durationText(item.duration_seconds)}</p></div><small>${dateText(item.completed_at)}</small></article>`).join(''):'<div class="empty-inline">还没有修炼记录。</div>';
     $('past-goals').innerHTML=goals.length?goals.map(goal=>{
