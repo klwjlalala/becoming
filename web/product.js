@@ -8,7 +8,8 @@ function esc(value){
 }
 function dateText(value){
   if(!value)return '时间未知';
-  const date=new Date(value);
+  const normalized=typeof value==='string'&&/^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$/.test(value)?value.replace(' ','T')+'Z':value;
+  const date=new Date(normalized);
   return Number.isNaN(date.getTime())?'时间未知':new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'short',day:'numeric'}).format(date);
 }
 function durationText(seconds){
