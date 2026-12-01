@@ -78,6 +78,8 @@ test('three-space product APIs persist goals, learning, practice and past record
     result=await jsonRequest(base,'/api/learning','POST',{topic:'Python 异步编程',intention:'理解事件循环并完成练习'});
     assert.equal(result.response.status,201);
     const learning=result.data.record;assert.equal(learning.status,'active');
+    result=await jsonRequest(base,'/api/learning');
+    assert.equal(result.response.status,200);assert.equal(result.data.records.length,1);
 
     result=await jsonRequest(base,'/api/learning/'+learning.id,'PATCH',{notes:'已理解 Promise 与 async/await',status:'completed'});
     assert.equal(result.response.status,200);assert.equal(result.data.record.status,'completed');assert.equal(result.data.record.notes,'已理解 Promise 与 async/await');
@@ -87,6 +89,8 @@ test('three-space product APIs persist goals, learning, practice and past record
 
     result=await jsonRequest(base,'/api/practice','POST',{kind:'meditation',title:'呼吸觉察',duration_seconds:180,completed_seconds:165});
     assert.equal(result.response.status,201);assert.equal(result.data.record.completed_seconds,165);
+    result=await jsonRequest(base,'/api/practice');
+    assert.equal(result.response.status,200);assert.equal(result.data.records.length,1);
 
     result=await jsonRequest(base,'/api/practice','POST',{kind:'meditation',title:'无效练习',duration_seconds:60,completed_seconds:61});
     assert.equal(result.response.status,400);
