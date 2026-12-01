@@ -19,6 +19,7 @@ jobs:
           node-version: '22'
       - run: python -m pip install -e . httpx
       - run: node --check web/app.js
+      - run: node --check web/product.js
       - run: node --check agent-runtime/server.mjs
       - run: npm --prefix agent-runtime test
       - run: npm --prefix agent-runtime run test:effects
