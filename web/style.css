@@ -451,3 +451,10 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px soli
 
 .goal-arrow .line-icon,.back-link .line-icon,.record-chevron .line-icon{display:block;width:16px;height:16px}
 .back-link{display:inline-flex;align-items:center;gap:6px}
+
+/* Readability baseline for the rest of the Chinese interface */
+.connection-label,.sidebar-caption,.load-older,.demo-notice,.demo-notice button,.starter-prompts button,.demo-link,.date-divider,.message-meta,.message-action,.composer-hint,.char-count,.privacy-hint,.toast,.date-filters label,.search-summary,.search-result-snippet,.search-result small,.inline-card-content p,.inline-card-foot,.subtle-button,.soft-tag,.demo-task{font-size:12px}
+.send-button,.stop-button,.search-submit{font-size:13px}
+.date-filters input{font-size:13px}
+.message-meta{line-height:1.5}
+@media(max-width:760px){.nav-label{font-size:12px}}
