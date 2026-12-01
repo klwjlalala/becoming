@@ -75,6 +75,7 @@ function renderFuture(){
       </div>
       <section class="product-section"><div class="section-heading"><div><span class="section-kicker">IN PROGRESS</span><h3>我的目标</h3></div><span class="section-description">按自己的节奏推进，随时调整方向</span></div><div id="goal-list" class="goal-list"><div class="empty-state">正在读取目标…</div></div></section>
     </div>`;
+  $('goal-create-form').addEventListener('submit',createGoal);
   loadGoals();
 }
 async function loadGoals(){
@@ -86,7 +87,7 @@ async function loadGoals(){
   }catch(error){list.innerHTML='<div class="empty-state error-state">'+esc(error.message)+'</div>';}
 }
 async function createGoal(event){
-  event.preventDefault();const form=event.currentTarget,text=form.elements.text.value.trim();if(!text)return;
+  event.preventDefault();const form=event.currentTarget,text=form.querySelector('[name="text"]').value.trim();if(!text)return;
   const button=form.querySelector('button[type="submit"]');button.disabled=true;
   try{const {goal}=await api('/api/goals',{method:'POST',body:json({text})});form.reset();toast('目标已创建');await renderGoalDetail(goal.id);}
   catch(error){toast(error.message);}
@@ -105,6 +106,8 @@ async function renderGoalDetail(id){
         <section class="product-card"><div class="section-heading compact-heading"><div><span class="section-kicker">ACTIONS</span><h3>推进过程</h3></div></div><p class="card-muted">行动只是辅助。你可以先不拆解，也可以在需要时添加一两步尝试。</p><form id="goal-action-form" class="inline-form"><input name="text" maxlength="2000" required placeholder="添加一个行动或下一步尝试"><button class="primary-button" type="submit">添加</button></form><div class="record-list">${actions.length?actions.map(item=>`<div class="record-row"><label class="action-check"><input type="checkbox" data-action="toggle-action" data-id="${item.id}" ${item.status==='done'?'checked':''}><span>${esc(item.text)}</span></label><span class="status-pill ${esc(item.status)}">${statusLabel(item.status)}</span></div>`).join(''):'<div class="empty-inline">还没有行动记录。需要时再添加即可。</div>'}</div></section>
         <section class="product-card"><div class="section-heading compact-heading"><div><span class="section-kicker">REFLECTIONS</span><h3>过程中的想法</h3></div></div><form id="goal-reflection-form" class="stack-form"><textarea name="text" rows="3" maxlength="2000" required placeholder="记录一次尝试、发现或新的想法（可选）"></textarea><button class="secondary-button" type="submit">保存一条记录</button></form><div class="record-list">${reflections.length?reflections.map(item=>`<article class="reflection-row"><p>${esc(item.text)}</p><small>${dateText(item.created_at)}</small><button class="text-button danger-text" data-action="delete-item" data-id="${item.id}" type="button">删除</button></article>`).join(''):'<div class="empty-inline">完成目标的过程，也可以只留在生活里，不必每次都记录。</div>'}</div></section>
       </div>`;
+    $('goal-action-form').addEventListener('submit',event=>addGoalChild(event,state.selectedGoal.id,'actions'));
+    $('goal-reflection-form').addEventListener('submit',event=>addGoalChild(event,state.selectedGoal.id,'reflections'));
   }catch(error){stage.innerHTML='<div class="product-page"><button class="back-link" data-action="goal-back" type="button">← 返回目标列表</button><div class="empty-state error-state">'+esc(error.message)+'</div></div>';}
 }
 async function updateGoalItem(id,patch){
@@ -112,7 +115,7 @@ async function updateGoalItem(id,patch){
   catch(error){toast(error.message);if(state.selectedGoal)await renderGoalDetail(state.selectedGoal.id);}
 }
 async function addGoalChild(event,id,kind){
-  event.preventDefault();const form=event.currentTarget,text=form.elements.text.value.trim();if(!text)return;
+  event.preventDefault();const form=event.currentTarget,text=form.querySelector('[name="text"]').value.trim();if(!text)return;
   const button=form.querySelector('button[type="submit"]');button.disabled=true;
   try{await api('/api/goals/'+id+'/'+kind,{method:'POST',body:json({text})});await renderGoalDetail(id);toast('已保存');}
   catch(error){toast(error.message);button.disabled=false;}
@@ -143,10 +146,11 @@ function renderNow(){
       </div>
       <section class="product-section"><div class="section-heading"><div><span class="section-kicker">YOUR LEARNING</span><h3>我的学习</h3></div><span class="section-description">保存你想继续的主题和学习笔记</span></div><div id="learning-list" class="learning-list"><div class="empty-state">正在读取学习记录…</div></div></section>
     </div>`;
+  $('learning-create-form').addEventListener('submit',createLearning);
   loadLearning();syncPracticeUI();
 }
 async function createLearning(event){
-  event.preventDefault();const form=event.currentTarget,topic=form.elements.topic.value.trim(),intention=form.elements.intention.value.trim();if(!topic)return;
+  event.preventDefault();const form=event.currentTarget,topic=form.querySelector('[name="topic"]').value.trim(),intention=form.querySelector('[name="intention"]').value.trim();if(!topic)return;
   const button=form.querySelector('button[type="submit"]');button.disabled=true;
   try{
     const {record}=await api('/api/learning',{method:'POST',body:json({topic,intention})});form.reset();toast('已创建学习记录');
@@ -159,11 +163,12 @@ async function loadLearning(){
     const {records=[]}=await api('/api/learning');state.learning=records;
     if(!records.length){list.innerHTML='<div class="empty-state"><strong>还没有学习记录</strong><span>开始一个你感兴趣的主题，它就会出现在这里。</span></div>';return;}
     list.innerHTML=records.map(record=>`<details class="learning-record"><summary><span><strong>${esc(record.topic)}</strong><small>${dateText(record.created_at)} · ${statusLabel(record.status)}</small></span><span class="record-chevron">⌄</span></summary><div class="learning-record-body">${record.intention?'<p class="record-intention">'+esc(record.intention)+'</p>':''}<form class="learning-update-form" data-id="${esc(record.id)}"><label>学习笔记（可选）</label><textarea name="notes" rows="3" maxlength="4000" placeholder="记录重要概念、问题或自己的理解…">${esc(record.notes)}</textarea><div class="inline-form"><select name="status"><option value="active" ${record.status==='active'?'selected':''}>进行中</option><option value="paused" ${record.status==='paused'?'selected':''}>已暂停</option><option value="completed" ${record.status==='completed'?'selected':''}>已完成</option></select><button class="secondary-button" type="submit">保存记录</button></div></form><button class="text-button" data-action="continue-learning" data-id="${esc(record.id)}" type="button">继续和智能体学习 →</button></div></details>`).join('');
+    list.querySelectorAll('.learning-update-form').forEach(form=>form.addEventListener('submit',updateLearning));
   }catch(error){list.innerHTML='<div class="empty-state error-state">'+esc(error.message)+'</div>';}
 }
 async function updateLearning(event){
   event.preventDefault();const form=event.currentTarget;
-  try{await api('/api/learning/'+encodeURIComponent(form.dataset.id),{method:'PATCH',body:json({notes:form.elements.notes.value,status:form.elements.status.value})});toast('学习记录已更新');loadLearning();}
+  try{await api('/api/learning/'+encodeURIComponent(form.dataset.id),{method:'PATCH',body:json({notes:form.querySelector('[name="notes"]').value,status:form.querySelector('[name="status"]').value})});toast('学习记录已更新');loadLearning();}
   catch(error){toast(error.message);}
 }
 function continueLearning(id){
@@ -221,6 +226,7 @@ async function renderPast(){
       <section class="product-section"><div class="section-heading"><div><span class="section-kicker">GROWTH HISTORY</span><h3>目标与成长</h3></div></div><div id="past-goals" class="history-list"></div></section>
       <section class="product-section"><div class="section-heading"><div><span class="section-kicker">EXPLORATION HISTORY</span><h3>人生意义探索</h3></div></div><div id="past-explorations" class="history-list"></div></section>
     </div>`;
+  $('past-analysis-form').addEventListener('submit',analyzePast);
   try{
     const data=await api('/api/past');state.past=data;
     const learning=data.learning_records||[],practice=data.practice_records||[],goals=data.goals||[],explorations=data.meaning_explorations||[];
@@ -266,12 +272,6 @@ stage.addEventListener('click',event=>{
 });
 stage.addEventListener('submit',event=>{
   const form=event.target;
-  if(form.id==='goal-create-form')createGoal(event);
-  else if(form.id==='goal-action-form'&&state.selectedGoal)addGoalChild(event,state.selectedGoal.id,'actions');
-  else if(form.id==='goal-reflection-form'&&state.selectedGoal)addGoalChild(event,state.selectedGoal.id,'reflections');
-  else if(form.id==='learning-create-form')createLearning(event);
-  else if(form.classList.contains('learning-update-form'))updateLearning(event);
-  else if(form.id==='past-analysis-form')analyzePast(event);
 });
 stage.addEventListener('change',event=>{
   const target=event.target;
