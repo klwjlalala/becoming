@@ -50,7 +50,7 @@ function showSection(section){
   state.section=section;state.chatOpen=false;state.selectedGoal=null;
   localStorage.setItem('becoming-section',section);
   $('chat-stage').hidden=true;$('product-stage').hidden=false;
-  $('global-chat-button').textContent='和 AI 聊聊';$('search-open').hidden=true;$('exploration-open').hidden=true;
+  $('global-chat-button').textContent='和 AI 聊聊';$('search-open').hidden=true;$('exploration-open').hidden=section!=='future';
   document.querySelector('.heading-line h1').textContent=labels[section];
   document.querySelectorAll('[data-nav]').forEach(button=>{
     const active=button.dataset.nav===section;
