@@ -374,11 +374,11 @@ function createPendingGroup(text){
   group.append(user.row,assistant.row);$('history').append(group);$('history').scrollTop=$('history').scrollHeight;
   return {group,assistant};
 }
-function addRetry(assistant,text,requestId,group,statusLabel){
+function addRetry(assistant,text,requestId,group,statusLabel,context=null){
   assistant.actions.replaceChildren();assistant.meta.querySelector('.message-time').textContent=statusLabel;
-  assistant.actions.append(makeButton('重试','message-action retry-action',()=>runRequest(text,requestId,group,assistant)));
+  assistant.actions.append(makeButton('重试','message-action retry-action',()=>runRequest(text,requestId,group,assistant,context)));
 }
-async function runRequest(text,requestId,group,assistant){
+async function runRequest(text,requestId,group,assistant,context=null){
   if(state.busy)return;
   state.busy=true;state.controller=new AbortController();
   $('send-button').hidden=true;$('stop-button').hidden=false;$('message').disabled=true;
@@ -388,7 +388,7 @@ async function runRequest(text,requestId,group,assistant){
   try{
     const response=await fetch(explorationPath('/api/chat/stream'),{
       method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({text,request_id:requestId}),signal:state.controller.signal
+      body:JSON.stringify({text,request_id:requestId,...(context?{context}:{})}),signal:state.controller.signal
     });
     if(!response.ok){const body=await response.json().catch(()=>({}));throw new Error(body.error||'发送失败');}
     const turn=await consumeStream(response,(name,payload)=>{
@@ -409,7 +409,7 @@ async function runRequest(text,requestId,group,assistant){
         notice.textContent=stopped?'回复已停止，以上内容未保存。':'回复中断，以上内容未保存。';
         assistant.bubble.after(notice);
       }
-      addRetry(assistant,text,requestId,group,stopped?'已停止 · 未保存':'发送失败 · 未保存');
+      addRetry(assistant,text,requestId,group,stopped?'已停止 · 未保存':'发送失败 · 未保存',context);
       toast(stopped?'已停止生成':error.message);
     }
   }finally{
@@ -417,7 +417,7 @@ async function runRequest(text,requestId,group,assistant){
     $('stop-button').hidden=true;$('send-button').hidden=false;updateSendState();$('message').focus();
   }
 }
-function sendMessage(raw){
+function sendMessage(raw,context=null){
   const text=(raw??$('message').value).trim();if(!text||state.busy)return;
   if(explorationId&&!state.turns.length&&text!==MEANING_START){toast('请先开始人生意义探索');return;}
   if(state.demo){state.demo=false;$('demo-notice').hidden=true;$('history').replaceChildren();}
@@ -564,6 +564,7 @@ if(explorationId){
 }else if(localStorage.getItem('becoming-meaning-intro-skipped')==='1')$('meaning-intro').hidden=true;
 
 $('chat-form').addEventListener('submit',event=>{event.preventDefault();sendMessage();});
+window.addEventListener('becoming:send-message',event=>{const text=event.detail?.text;if(typeof text==='string'&&text.trim())sendMessage(text,event.detail?.context??null);});
 $('message').addEventListener('input',resizeComposer);
 $('message').addEventListener('keydown',event=>{
   if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();sendMessage();}
