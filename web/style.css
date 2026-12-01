@@ -362,3 +362,76 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px soli
 .history-goal-body p{margin:7px 0 0;font-size:10px;line-height:1.65;overflow-wrap:anywhere}
 .history-goal-body p small{margin-left:5px;color:var(--muted);font-size:8px}
 @media(max-width:640px){.history-goal summary{align-items:flex-start;flex-direction:column;gap:7px}.history-goal-body{grid-template-columns:1fr}}
+
+/* Product refinement: quieter hierarchy, readable type and one icon language */
+.brand{padding-bottom:30px}
+.brand-mark{width:38px;height:38px;border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:none;color:var(--accent-strong)}
+.brand-mark svg{display:block}
+.brand-copy{gap:0}
+.brand-copy small{display:none}
+.nav-icon svg{display:block;width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.nav-indicator{opacity:0;transform:scale(.65);transition:opacity .16s ease,transform .16s ease}
+.nav-item.active .nav-indicator{opacity:1;transform:scale(1)}
+.page-heading{display:flex;align-items:center;gap:8px}
+.eyebrow,.welcome-kicker,.dialog-kicker,.module-kicker,.section-kicker,.card-eyebrow{display:none!important}
+.welcome-orb{background:var(--surface-soft);border:1px solid var(--line);box-shadow:none;color:var(--accent-strong)}
+.welcome-orb svg{display:block}
+.product-page{gap:20px;padding-top:20px}
+.module-intro{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 16px;padding:2px 0 12px;border-bottom:1px solid var(--line)}
+.module-intro h2{margin:0;font-size:22px;font-weight:680;line-height:1.35;letter-spacing:0}
+.module-intro p{margin:0;color:var(--muted);font-size:13px;line-height:1.6}
+.product-card{padding:22px}
+.card-heading{display:flex;align-items:center;gap:10px}
+.card-heading h3{margin:0;font-size:16px;font-weight:700}
+.card-icon{width:32px;height:32px;border-radius:10px}
+.card-icon .line-icon{display:block;width:18px;height:18px}
+.product-card>p,.card-muted{font-size:13px;line-height:1.7;margin:8px 0 14px}
+.section-heading{align-items:baseline}
+.section-heading h3{font-size:17px;margin:0}
+.section-description,.subtle-copy{font-size:12px;line-height:1.55}
+.stack-form{gap:9px;margin-top:14px}
+.stack-form label,.practice-controls label,.learning-record-body label{font-size:12px}
+.stack-form input,.stack-form textarea,.inline-form input,.inline-form select,.stack-form select,.goal-detail-header select{font-size:13px;padding:10px 12px}
+.primary-button,.secondary-button{min-height:39px;padding:0 15px;font-size:13px}
+.text-button,.back-link{font-size:12px}
+.prompt-card{padding:18px;gap:9px}
+.prompt-card strong{font-size:13px}
+.prompt-card span{font-size:12px;line-height:1.65}
+.prompt-card i{font-size:12px}
+.goal-row-main strong{font-size:13px}
+.goal-row-main small,.learning-record summary small{font-size:12px}
+.status-pill{font-size:11px;padding:5px 9px}
+.empty-state,.empty-inline{font-size:12px;line-height:1.65}
+.empty-state strong{font-size:13px}
+.empty-state span{font-size:12px}
+.record-row,.action-check{font-size:12px}
+.reflection-row p{font-size:12px;line-height:1.7}
+.reflection-row small{font-size:11px}
+.goal-detail-header h2{font-size:22px}
+.goal-detail-header p{font-size:12px}
+.learning-record summary strong,.history-goal summary strong{font-size:13px}
+.learning-record-body{font-size:12px}
+.learning-update-form textarea{font-size:13px}
+.record-intention{font-size:12px}
+.history-row strong{font-size:13px}
+.history-row p{font-size:12px;line-height:1.7}
+.history-row>small{font-size:11px}
+.history-goal-count,.history-goal summary small{font-size:11px}
+.history-goal-body p{font-size:12px;line-height:1.7;white-space:pre-wrap}
+.history-goal-body b{font-size:11px}
+.stat-card strong{font-size:25px}
+.stat-card span{font-size:12px}
+.stat-card small{font-size:11px}
+.analysis-card .stack-form{margin-top:12px}
+.practice-controls select{font-size:12px}
+.breath-orb span{font-size:12px}
+.practice-hint{font-size:11px}
+@media(max-width:640px){
+  .product-page{padding-top:14px;gap:16px}
+  .module-intro{gap:4px 10px;padding-bottom:10px}
+  .module-intro h2{font-size:20px}
+  .module-intro p{font-size:12px}
+  .product-card{padding:17px}
+  .section-heading{flex-direction:row;align-items:baseline}
+  .goal-detail-header h2{font-size:19px}
+}
