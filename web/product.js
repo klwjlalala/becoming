@@ -270,9 +270,6 @@ stage.addEventListener('click',event=>{
   else if(action==='practice-finish')finishPractice(true);
   else if(action==='practice-cancel')finishPractice(false);
 });
-stage.addEventListener('submit',event=>{
-  const form=event.target;
-});
 stage.addEventListener('change',event=>{
   const target=event.target;
   if(target.id==='goal-status'&&state.selectedGoal)updateGoalItem(state.selectedGoal.id,{status:target.value});
