@@ -164,6 +164,11 @@ function renderNow(){
     <div class="product-page">
       <section class="module-intro"><h2>现在</h2><p>学习、练习，或聊聊最近的自己。</p></section>
       <section class="product-section"><div class="section-heading"><h3>我的学习</h3><span class="section-description">学习主题与笔记</span></div><div id="learning-list" class="learning-list"><div class="empty-state">正在读取学习记录…</div></div></section>
+Now(){
+  stage.innerHTML=`
+    <div class="product-page">
+      <section class="module-intro"><h2>现在</h2><p>学习、练习，或聊聊最近的自己。</p></section>
+      <section class="product-section"><div class="section-heading"><h3>我的学习</h3><span class="section-description">学习主题与笔记</span></div><div id="learning-list" class="learning-list"><div class="empty-state">正在读取学习记录…</div></div></section>
       <section class="product-section"><div class="section-heading"><h3>认识自己</h3><span class="section-description">从真实经历中寻找线索</span></div><div class="product-grid three-columns">
         <button class="prompt-card" data-action="prompt" data-prompt="我想聊聊自己的性格特点和行为模式。" type="button"><strong>性格与行为模式</strong><span>看看自己习惯如何思考和行动</span><i>开始交流 →</i></button>
         <button class="prompt-card" data-action="prompt" data-prompt="我想梳理自己的优势、兴趣和擅长的事情。" type="button"><strong>优势与兴趣</strong><span>发现让自己投入的事情</span><i>开始交流 →</i></button>
@@ -173,6 +178,7 @@ function renderNow(){
         <section class="product-card"><div class="card-heading">${cardIcon('book')}<h3>知识学习</h3></div><p>让智能体帮你解释概念、梳理知识、举例并练习。</p><form id="learning-create-form" class="stack-form"><label for="learning-topic">你想学习什么？</label><input id="learning-topic" name="topic" maxlength="160" required placeholder="例如：心理学、哲学、Python、AI Agent"><label for="learning-intention">想学到什么程度？（可选）</label><input id="learning-intention" name="intention" maxlength="1000" placeholder="例如：建立整体认识，能独立做一个小项目"><button class="primary-button" type="submit">开始学习</button></form></section>
         <section class="product-card meditation-card"><div class="card-heading">${cardIcon('wind')}<h3>呼吸觉察</h3></div><p>用几分钟练习自然呼吸，留意此刻的身体和感受。不适时随时停止。</p><div class="practice-controls"><label for="practice-duration">练习时长</label><select id="practice-duration"><option value="60">1 分钟</option><option value="180" selected>3 分钟</option><option value="300">5 分钟</option><option value="600">10 分钟</option></select></div><div class="breath-orb" id="breath-orb"><span id="breath-phase">准备好后开始</span></div><div class="practice-clock" id="practice-clock">03:00</div><div class="practice-actions"><button class="primary-button" id="practice-start" data-action="practice-start" type="button">开始练习</button><button class="secondary-button" id="practice-finish" data-action="practice-finish" type="button" hidden>结束并保存</button><button class="text-button" id="practice-cancel" data-action="practice-cancel" type="button" hidden>取消</button></div><div class="practice-hint" id="practice-hint">跟随呼吸的节奏即可。</div></section>
       </div>
+
 
     </div>`;
   $('learning-create-form').addEventListener('submit',createLearning);
