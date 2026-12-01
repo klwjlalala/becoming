@@ -579,9 +579,9 @@ document.querySelectorAll('[data-prompt]').forEach(button=>button.addEventListen
   $('message').value=button.dataset.prompt;resizeComposer();$('message').focus();
 }));
 document.querySelectorAll('[data-nav]').forEach(button=>button.addEventListener('click',()=>{
-  if(button.dataset.nav==='friend'&&explorationId&&!state.busy){location.href='/';return;}
-  if(button.dataset.nav!=='friend')toast('这个空间将在后续阶段开放');
+  window.dispatchEvent(new CustomEvent('becoming:navigate',{detail:{section:button.dataset.nav}}));
 }));
+$('global-chat-button').addEventListener('click',()=>window.dispatchEvent(new CustomEvent('becoming:toggle-chat')));
 $('settings-button').addEventListener('click',()=>toast('设置页面将在后续阶段开放'));
 $('more-button').addEventListener('click',()=>toast(explorationId?'本次探索独立保存，可以返回 AI 好友并随时继续':'这是你的长期日常会话，人生意义探索可单独开启'));
 $('theme-toggle').addEventListener('click',()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark'));
