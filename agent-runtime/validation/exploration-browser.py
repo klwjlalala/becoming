@@ -129,6 +129,7 @@ def run_product_case(browser, base):
         with page.expect_response(lambda res: res.request.method == "POST" and "/api/chat/stream" in res.url) as goal_chat:
             page.locator('[data-action="goal-ai"]').click()
         assert goal_chat.value.status == 200
+        expect(page.locator(".turn-group .assistant .message-bubble").last).to_contain_text("测试回复")
         expect(page.locator(".message-row.user .message-bubble").last).to_contain_text("我想和你聊聊这个目标：开发一款自己的游戏")
         assert "开发一款自己的游戏" in Gateway.requests[-1]["messages"][0]["content"]
         page.locator("#global-chat-button").click()
@@ -187,10 +188,10 @@ def run_product_case(browser, base):
         with page.expect_response(lambda res: res.request.method == "POST" and "/api/chat/stream" in res.url) as analysis:
             page.locator("#past-analysis-form button").click()
         assert analysis.value.status == 200
+        expect(page.locator(".turn-group .assistant .message-bubble").last).to_contain_text("测试回复")
         expect(page.locator(".message-row.user .message-bubble").last).to_have_text("分析我最近的学习、修炼和目标推进情况")
         assert "本轮参考资料" in Gateway.requests[-1]["messages"][0]["content"]
         assert "已理解 Promise 与 async/await" in Gateway.requests[-1]["messages"][0]["content"]
-        expect(page.locator(".turn-group .assistant .message-bubble").last).to_contain_text("测试回复")
         expect(page.locator("#stop-button")).to_be_hidden()
         assert not errors, errors
         print("PASS: product spaces", flush=True)
