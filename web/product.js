@@ -1,7 +1,7 @@
 const $ = id => document.getElementById(id);
 const stage = $('product-stage');
 const labels = {future:'未来',now:'现在',past:'过去'};
-const state = {section:'future',chatOpen:false,selectedGoal:null,learning:[],past:null,practice:null};
+const state = {section:'future',chatOpen:false,selectedGoal:null,learning:[],past:null,practice:null,firstRunIntro:false};
 
 function esc(value){
   return String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -61,7 +61,13 @@ function cardIcon(name,tone='green'){
   return '<span class="card-icon '+tone+'" aria-hidden="true">'+iconSvg(name)+'</span>';
 }
 
+function completeFirstRun(){
+  state.firstRunIntro=false;
+  localStorage.setItem('becoming-intro-seen','1');
+  localStorage.removeItem('becoming-intro-pending');
+}
 function openChat(prompt='',send=false,context=null){
+  completeFirstRun();
   state.chatOpen=true;
   $('product-stage').hidden=true;$('chat-stage').hidden=false;
   $('global-chat-button').textContent='返回'+labels[state.section];
@@ -81,7 +87,7 @@ function showSection(section){
   state.section=section;state.chatOpen=false;state.selectedGoal=null;
   localStorage.setItem('becoming-section',section);
   $('chat-stage').hidden=true;$('product-stage').hidden=false;
-  $('global-chat-button').textContent='和 AI 聊聊';$('search-open').hidden=true;$('exploration-open').hidden=section!=='future';
+  $('global-chat-button').textContent='聊聊';$('search-open').hidden=true;$('exploration-open').hidden=section!=='future';
   document.querySelector('.heading-line h1').textContent=labels[section];
   document.querySelectorAll('[data-nav]').forEach(button=>{
     const active=button.dataset.nav===section;
@@ -99,6 +105,10 @@ function statusLabel(status){
 function renderFuture(){
   stage.innerHTML=`
     <div class="product-page">
+      ${state.firstRunIntro?`<section class="first-run-intro" aria-labelledby="first-run-title">
+        <div class="first-run-copy"><h2 id="first-run-title">这里，围绕你自己的生活展开</h2><p>你可以梳理人生方向，推进真正想做的事，学习感兴趣的知识，或只是停下来聊聊。没有固定的成长路线，按自己的节奏来。</p></div>
+        <div class="first-run-actions"><button class="first-run-primary" data-action="first-run-explore" type="button">探索人生意义</button><button class="first-run-secondary" data-action="first-run-chat" type="button">自由聊聊</button><button class="first-run-dismiss" data-action="first-run-dismiss" type="button">先看看空间</button></div>
+      </section>`:''}
       <section class="module-intro"><h2>你想把人生带向哪里？</h2><p>从一个想法或目标开始。</p></section>
       <div class="product-grid two-columns">
         <section class="product-card"><div class="card-heading">${cardIcon('compass','blue')}<h3>人生意义探索</h3></div><p>梳理你在意的事、期待的生活和人生方向。</p><button class="primary-button" data-action="meaning" type="button">开始 / 继续探索</button></section>
@@ -165,7 +175,7 @@ async function deleteGoalItem(id){
 function renderNow(){
   stage.innerHTML=`
     <div class="product-page">
-      <section class="module-intro"><h2>现在</h2><p>学习、练习，或聊聊最近的自己。</p></section>
+      <section class="module-intro"><h2>此刻，你想投入什么？</h2><p>学习、练习，或聊聊最近的自己。</p></section>
       <section class="product-section"><div class="section-heading"><h3>我的学习</h3><span class="section-description">学习主题与笔记</span></div><div id="learning-list" class="learning-list"><div class="empty-state">正在读取学习记录…</div></div></section>
       <div class="product-grid two-columns">
         <section class="product-card"><div class="card-heading">${cardIcon('book')}<h3>知识学习</h3></div><p>让智能体帮你解释概念、梳理知识、举例并练习。</p><form id="learning-create-form" class="stack-form"><label for="learning-topic">你想学习什么？</label><input id="learning-topic" name="topic" maxlength="160" required placeholder="例如：心理学、哲学、Python、AI Agent"><label for="learning-intention">想学到什么程度？（可选）</label><input id="learning-intention" name="intention" maxlength="1000" placeholder="例如：建立整体认识，能独立做一个小项目"><button class="primary-button" type="submit">开始学习</button></form></section>
@@ -251,8 +261,7 @@ function syncPracticeUI(){
 async function renderPast(){
   stage.innerHTML=`
     <div class="product-page">
-      <section class="module-intro"><h2>过去</h2><p>回看学习、练习和目标推进中的变化。</p></section>
-      <section class="product-grid three-columns history-stats" id="history-stats"><div class="stat-card">正在整理记录…</div></section>
+      <section class="module-intro"><h2>一路走来的记录</h2><p>回看留下的想法、学习、练习与尝试。</p></section>
       <section class="product-section"><div class="section-heading"><h3>最近的片段</h3><span class="section-description">留下来的笔记与过程记录</span></div><div id="past-timeline" class="history-timeline"><div class="empty-inline">正在整理记录…</div></div></section>
       <section class="product-card analysis-card"><div class="card-heading">${cardIcon('message','blue')}<h3>从经历中发现线索</h3></div><p>提出一个问题，让智能体结合你的记录一起回顾。</p><form id="past-analysis-form" class="stack-form"><label for="past-analysis-question">你想分析的问题</label><textarea id="past-analysis-question" rows="2" maxlength="1000" placeholder="例如：回顾最近的学习和修炼，我有哪些变化？"></textarea><button class="primary-button" type="submit">结合我的记录进行分析</button></form></section>
       <section class="product-section"><div class="section-heading"><h3>学习记录</h3></div><div id="past-learning" class="history-list"></div></section>
@@ -264,7 +273,6 @@ async function renderPast(){
   try{
     const data=await api('/api/past');state.past=data;
     const learning=data.learning_records||[],practice=data.practice_records||[],goals=data.goals||[],explorations=data.meaning_explorations||[];
-    $('history-stats').innerHTML=[['学习主题',learning.length,'已保存的学习记录'],['修炼练习',practice.length,'实际完成的练习'],['目标与探索',goals.length+explorations.length,'目标及人生探索']].map(([label,count,description])=>`<div class="stat-card"><strong>${count}</strong><span>${label}</span><small>${description}</small></div>`).join('');
     const moments=[];
     for(const item of learning){
       const note=(item.notes||'').trim(),intention=(item.intention||'').trim();
@@ -305,7 +313,10 @@ async function analyzePast(event){
 stage.addEventListener('click',event=>{
   const button=event.target.closest('[data-action]');if(!button)return;
   const action=button.dataset.action,id=Number(button.dataset.id);
-  if(action==='meaning')$('exploration-open').click();
+  if(action==='first-run-explore'){completeFirstRun();$('meaning-first').click();}
+  else if(action==='first-run-chat'){completeFirstRun();openChat();}
+  else if(action==='first-run-dismiss'){completeFirstRun();button.closest('.first-run-intro')?.remove();}
+  else if(action==='meaning')$('exploration-open').click();
   else if(action==='open-goal')renderGoalDetail(id);
   else if(action==='goal-back')showSection('future');
   else if(action==='goal-ai'&&state.selectedGoal)openChat('我想和你聊聊这个目标：'+state.selectedGoal.text,true,{instruction:'请结合你对用户的长期了解，先讨论目标背后的真实期待、现实约束和可行路径。不要默认生成严格任务清单，先交流，等用户需要时再规划。',data:{goal:state.selectedGoal.text}});
@@ -329,10 +340,19 @@ window.addEventListener('becoming:toggle-chat',()=>state.chatOpen?showSection(st
 window.addEventListener('becoming:open-chat',event=>openChat(event.detail?.prompt||'',!!event.detail?.send));
 
 const params=new URLSearchParams(location.search);
+const hadWorkspace=!!localStorage.getItem('becoming-section');
+if(!hadWorkspace&&!params.has('section')&&!params.has('exploration')&&!params.has('chat')&&!localStorage.getItem('becoming-intro-seen')){
+  localStorage.setItem('becoming-intro-pending','1');
+}
+state.firstRunIntro=localStorage.getItem('becoming-intro-pending')==='1'&&!localStorage.getItem('becoming-intro-seen');
 if(params.has('exploration')){
   state.section=params.get('section')||localStorage.getItem('becoming-section')||'future';
   document.querySelectorAll('[data-nav]').forEach(button=>button.classList.toggle('active',button.dataset.nav===state.section));
   openChat();
+}else{
+  const requested=params.get('section'),saved=localStorage.getItem('becoming-section');
+  showSection(requested||saved||'future');
+  if(params.has('chat'))openChat();
 }else{
   const requested=params.get('section'),saved=localStorage.getItem('becoming-section');
   if(requested||saved)showSection(requested||saved);
