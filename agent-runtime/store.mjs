@@ -134,7 +134,7 @@ export class Store {
   jobCounts(){return Object.fromEntries(this.db.prepare('SELECT status,COUNT(*) AS count FROM background_jobs GROUP BY status').all().map(r=>[r.status,r.count]));}
 
   createLearningRecord(input){
-    if(!input||typeof input!=='object'||Array.isArray(input))throw Error('Invalid learning record');
+    if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(key=>!['topic','intention'].includes(key)))throw Error('Invalid learning record');
     const topic=typeof input.topic==='string'?input.topic.trim():'';
     const intention=typeof input.intention==='string'?input.intention.trim():'';
     if(!topic||topic.length>160||intention.length>1000)throw Error('Invalid learning topic or intention');
@@ -163,7 +163,7 @@ export class Store {
     return this.db.prepare('DELETE FROM learning_records WHERE id=?').run(id).changes>0;
   }
   createPracticeRecord(input){
-    if(!input||typeof input!=='object'||Array.isArray(input))throw Error('Invalid practice record');
+    if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(key=>!['kind','title','duration_seconds','completed_seconds','note'].includes(key)))throw Error('Invalid practice record');
     const kind=input.kind??'meditation',title=typeof input.title==='string'?input.title.trim():'';
     const duration=input.duration_seconds,completed=input.completed_seconds,note=input.note??'';
     if(!['meditation','mindfulness','breathing'].includes(kind)||!title||title.length>120||!Number.isSafeInteger(duration)||duration<1||duration>3600||!Number.isSafeInteger(completed)||completed<1||completed>duration||typeof note!=='string'||note.length>1000)throw Error('Invalid practice record');
