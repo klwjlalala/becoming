@@ -161,16 +161,24 @@ createServer(async(req,res)=>{
   if(req.method==='GET'&&p==='/api/jobs')return json(res,200,{jobs:store.jobs()});
   if(req.method==='POST'&&p==='/api/chat/stream'){
     if(req.headers.origin!=='http://'+host||!req.headers['content-type']?.startsWith('application/json'))return json(res,403,{error:'Invalid request origin'});
-    let input,requestId;
-    try{const b=await body(req);input=b.text;requestId=b.request_id;if(typeof input!=='string'||!input.trim()||input.length>16000||typeof requestId!=='string'||!/^[0-9a-f-]{36}$/i.test(requestId))throw Error();}
-    catch{return json(res,400,{error:'Invalid input'});}
+    let input,requestId,context=null;
+    try{
+      const b=await body(req);input=b.text;requestId=b.request_id;context=b.context??null;
+      if(typeof input!=='string'||!input.trim()||input.length>16000||typeof requestId!=='string'||!/^[0-9a-f-]{36}$/i.test(requestId))throw Error();
+      if(context!==null){
+        if(typeof context!=='object'||Array.isArray(context)||Object.keys(context).some(key=>!['instruction','data'].includes(key)))throw Error();
+        if(context.instruction!==undefined&&(typeof context.instruction!=='string'||context.instruction.length>6000))throw Error();
+        if(context.data!==undefined&&(!context.data||typeof context.data!=='object'))throw Error();
+        if(Buffer.byteLength(JSON.stringify(context))>40000)throw Error();
+      }
+    }catch{return json(res,400,{error:'Invalid input'});}
     const controller=new AbortController();
     res.on('close',()=>{if(!res.writableEnded)controller.abort();});
     req.on('aborted',()=>controller.abort());
     res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-cache, no-transform','Connection':'keep-alive','X-Accel-Buffering':'no'});
     res.flushHeaders?.();
     try{
-      const turn=await agent.replyStream(input,conversationId,{signal:controller.signal,requestId,onToken:token=>event(res,'token',{text:token})});
+      const turn=await agent.replyStream(input,conversationId,{signal:controller.signal,requestId,context,onToken:token=>event(res,'token',{text:token})});
       if(!controller.signal.aborted)event(res,'done',{turn});
     }catch(error){
       if(!controller.signal.aborted)event(res,'error',{message:error?.name==='AbortError'?'回复已停止':'暂时无法获取回复，请检查模型服务后重试'});
