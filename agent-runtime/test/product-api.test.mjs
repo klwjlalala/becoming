@@ -18,7 +18,7 @@ async function freePort(){
   return port;
 }
 async function jsonRequest(base,path,method='GET',payload=null){
-  const headers=payload===null?{}:{'content-type':'application/json','origin':base};
+  const headers=method==='GET'?{}:{'origin':base,...(payload===null?{}:{'content-type':'application/json'})};
   const response=await fetch(base+path,{method,headers,body:payload===null?undefined:JSON.stringify(payload)});
   return {response,data:await response.json().catch(()=>({}))};
 }
