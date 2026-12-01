@@ -135,11 +135,11 @@ async function renderGoalDetail(id){
         <section class="goal-detail-header"><div><h2>${esc(goal.text)}</h2><p>可以根据实际情况随时调整。</p></div><select id="goal-status" aria-label="目标状态"><option value="active" ${goal.status==='active'?'selected':''}>进行中</option><option value="paused" ${goal.status==='paused'?'selected':''}>已暂停</option><option value="completed" ${goal.status==='completed'?'selected':''}>已完成</option></select></section>
         <div class="detail-actions"><button class="primary-button" data-action="goal-ai" type="button">和智能体一起规划</button><button class="text-button danger-text" data-action="goal-delete" type="button">删除目标</button></div>
         <section class="product-card"><div class="section-heading compact-heading"><h3>推进过程</h3></div><p class="card-muted">需要时添加下一步行动。</p><form id="goal-action-form" class="inline-form"><input name="text" maxlength="2000" required placeholder="添加一个行动或下一步尝试"><button class="primary-button" type="submit">添加</button></form><div class="record-list">${actions.length?actions.map(item=>`<div class="record-row"><label class="action-check"><input type="checkbox" data-action="toggle-action" data-id="${item.id}" ${item.status==='done'?'checked':''}><span>${esc(item.text)}</span></label><span class="status-pill ${esc(item.status)}">${statusLabel(item.status)}</span></div>`).join(''):'<div class="empty-inline">还没有行动记录。需要时再添加即可。</div>'}</div></section>
-        <section class="product-card"><div class="section-heading compact-heading"><h3>过程中的想法</h3></div><form id="goal-reflection-form" class="stack-form"><textarea name="text" rows="3" maxlength="2000" required placeholder="记录一次尝试、发现或新的想法（可选）"></textarea><button class="secondary-button" type="submit">保存一条记录</button></form><div class="record-list">${reflections.length?reflections.map(item=>`<article class="reflection-row"><p>${esc(item.text)}</p><small>${dateText(item.created_at)}</small><button class="text-button danger-text" data-action="delete-item" data-id="${item.id}" type="button">删除</button></article>`).join(''):'<div class="empty-inline">完成目标的过程，也可以只留在生活里，不必每次都记录。</div>'}</div></section>
+        <section class="product-card"><div class="section-heading compact-heading"><h3>过程中的想法</h3></div><form id="goal-reflection-form" class="stack-form"><textarea name="text" rows="3" maxlength="2000" required placeholder="记录一次尝试、发现或新的想法（可选）"></textarea><button class="secondary-button" type="submit">保存一条记录</button></form><div class="record-list">${reflections.length?reflections.map(item=>`<article class="reflection-row"><p>${esc(item.text)}</p><small>${dateText(item.created_at)}</small><button class="text-button danger-text" data-action="delete-item" data-id="${item.id}" type="button">删除</button></article>`).join(''):'<div class="empty-inline">还没有过程记录。</div>'}</div></section>
       </div>`;
     $('goal-action-form').addEventListener('submit',event=>addGoalChild(event,state.selectedGoal.id,'actions'));
     $('goal-reflection-form').addEventListener('submit',event=>addGoalChild(event,state.selectedGoal.id,'reflections'));
-  }catch(error){stage.innerHTML='<div class="product-page"><button class="back-link" data-action="goal-back" type="button">← 返回目标列表</button><div class="empty-state error-state">'+esc(error.message)+'</div></div>';}
+  }catch(error){stage.innerHTML='<div class="product-page"><button class="back-link" data-action="goal-back" type="button">'+iconSvg('arrowLeft')+' 返回目标列表</button><div class="empty-state error-state">'+esc(error.message)+'</div></div>';}
 }
 async function updateGoalItem(id,patch){
   try{await api('/api/goals/items/'+id,{method:'PATCH',body:json(patch)});toast('已更新');await renderGoalDetail(state.selectedGoal.id);}
@@ -173,8 +173,8 @@ function renderNow(){
       </div>
       <section class="product-section"><div class="section-heading"><h3>认识自己</h3><span class="section-description">从真实经历中寻找线索</span></div><div class="product-grid three-columns">
         <button class="prompt-card" data-action="prompt" data-prompt="我想聊聊自己的性格特点和行为模式。" type="button"><strong>性格与行为模式</strong><span>看看自己习惯如何思考和行动</span><i>开始交流</i></button>
-        <button class="prompt-card" data-action="prompt" data-prompt="我想梳理自己的优势、兴趣和擅长的事情。" type="button"><strong>优势与兴趣</strong><span>发现让自己投入的事情</span><i>开始交流 →</i></button>
-        <button class="prompt-card" data-action="prompt" data-prompt="你觉得我最近的状态怎么样？" type="button"><strong>最近的自己</strong><span>回看近期状态的变化</span><i>开始交流 →</i></button>
+        <button class="prompt-card" data-action="prompt" data-prompt="我想梳理自己的优势、兴趣和擅长的事情。" type="button"><strong>优势与兴趣</strong><span>发现让自己投入的事情</span><i>开始交流</i></button>
+        <button class="prompt-card" data-action="prompt" data-prompt="你觉得我最近的状态怎么样？" type="button"><strong>最近的自己</strong><span>回看近期状态的变化</span><i>开始交流</i></button>
       </div></section>
     </div>`;
   $('learning-create-form').addEventListener('submit',createLearning);
