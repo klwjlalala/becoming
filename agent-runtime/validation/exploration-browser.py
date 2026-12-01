@@ -99,7 +99,13 @@ def run_product_case(browser, base):
     try:
         page.goto(base)
         expect(page.locator("#connection-warning")).to_be_hidden()
+        expect(page.locator(".app-header")).to_be_visible()
+        expect(page.locator(".sidebar")).to_have_count(0)
         expect(page.locator(".first-run-intro")).to_be_visible()
+        page.locator("#theme-toggle").click()
+        expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+        page.locator("#theme-toggle").click()
+        expect(page.locator("html")).to_have_attribute("data-theme", "light")
         page.locator('[data-action="first-run-dismiss"]').click()
         expect(page.locator(".first-run-intro")).to_have_count(0)
         page.locator('[data-nav="future"]').click()
