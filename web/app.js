@@ -239,7 +239,8 @@ function createMessage(role,text,turnId=null,createdAt=null,contentBlocks=[]){
   const row=document.createElement('article');row.className='message-row '+role;
   if(turnId)row.dataset.turnId=turnId;
   const avatar=document.createElement('div');avatar.className='message-avatar '+(role==='assistant'?'assistant-avatar':'user-avatar');
-  avatar.textContent=role==='assistant'?'✦':'你';
+  if(role==='assistant')avatar.innerHTML='<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21v-8"/><path d="M12 13C6 13 4 9 4 5c4 0 8 2 8 8Z"/><path d="M12 15c0-5 3-8 8-9 0 5-2 9-8 9Z"/></svg>';
+  else avatar.textContent='你';
   const body=document.createElement('div');body.className='message-body';
   const meta=document.createElement('div');meta.className='message-meta';
   const name=document.createElement('span');name.className='message-name';name.textContent=role==='assistant'?'AI 好友':'你';
