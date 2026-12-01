@@ -12,23 +12,23 @@
   <div class="app-shell">
     <aside class="sidebar" aria-label="主导航">
       <a class="brand" href="/" aria-label="成为更好的自己首页">
-        <span class="brand-mark" aria-hidden="true">✦</span>
-        <span class="brand-copy"><strong>成为更好的自己</strong><small>GROW AT YOUR OWN PACE</small></span>
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21v-8"/><path d="M12 13C6 13 4 9 4 5c4 0 8 2 8 8Z"/><path d="M12 15c0-5 3-8 8-9 0 5-2 9-8 9Z"/></svg></span>
+        <span class="brand-copy"><strong>成为更好的自己</strong></span>
       </a>
       <nav class="primary-nav" aria-label="人生时间维度">
         <button class="nav-item" type="button" data-nav="future">
-          <span class="nav-icon" aria-hidden="true">◇</span><span class="nav-label">未来</span><span class="nav-indicator"></span>
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg></span><span class="nav-label">未来</span><span class="nav-indicator"></span>
         </button>
         <button class="nav-item" type="button" data-nav="now">
-          <span class="nav-icon" aria-hidden="true">☀</span><span class="nav-label">现在</span><span class="nav-indicator"></span>
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg></span><span class="nav-label">现在</span><span class="nav-indicator"></span>
         </button>
         <button class="nav-item" type="button" data-nav="past">
-          <span class="nav-icon" aria-hidden="true">↶</span><span class="nav-label">过去</span><span class="nav-indicator"></span>
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><span class="nav-label">过去</span><span class="nav-indicator"></span>
         </button>
       </nav>
       <div class="sidebar-bottom">
-        <button class="utility-button" id="theme-toggle" type="button"><span class="nav-icon" aria-hidden="true">◐</span><span class="nav-label">切换外观</span></button>
-        <button class="utility-button" id="settings-button" type="button"><span class="nav-icon" aria-hidden="true">⚙</span><span class="nav-label">设置</span></button>
+        <button class="utility-button" id="theme-toggle" type="button"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20.5 15.5A8.5 8.5 0 0 1 8.5 3.5 8.5 8.5 0 1 0 20.5 15.5Z"/></svg></span><span class="nav-label">切换外观</span></button>
+        <button class="utility-button" id="settings-button" type="button"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19 13.5v-3l-2-.7-.7-1.7.9-1.9-2.1-2.1-1.9.9-1.7-.7-.7-2h-3l-.7 2-1.7.7-1.9-.9-2.1 2.1.9 1.9-.7 1.7-2 .7v3l2 .7.7 1.7-.9 1.9 2.1 2.1 1.9-.9 1.7.7.7 2h3l.7-2 1.7-.7 1.9.9 2.1-2.1-.9-1.9.7-1.7 2-.7Z"/></svg></span><span class="nav-label">设置</span></button>
         <div class="sidebar-caption"><span class="status-dot"></span><span>你的长期会话</span></div>
       </div>
     </aside>
@@ -36,7 +36,6 @@
     <main class="main-panel">
       <header class="topbar">
         <div class="page-heading">
-          <div class="eyebrow">YOUR PERSONAL COMPANION</div>
           <div class="heading-line">
             <h1>AI 好友</h1><span class="online-indicator" id="connection-indicator"></span>
             <span class="connection-label" id="connection-label">正在连接本地智能体</span>
@@ -44,7 +43,7 @@
         </div>
         <div class="topbar-actions">
           <button class="icon-button global-chat-button" id="global-chat-button" type="button">和 AI 聊聊</button>
-          <button class="icon-button search-button" id="search-open" type="button" aria-label="搜索聊天记录" title="搜索聊天记录"><span aria-hidden="true">⌕</span><span class="search-label">搜索聊天</span></button>
+          <button class="icon-button search-button" id="search-open" type="button" aria-label="搜索聊天记录" title="搜索聊天记录"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg><span class="search-label">搜索聊天</span></button>
           <button class="icon-button" id="exploration-open" type="button" title="人生意义探索">人生意义探索</button>
           <button class="icon-button" id="exploration-back" type="button" hidden>返回 AI 好友</button>
           <button class="icon-button" id="more-button" type="button" aria-label="更多信息" title="产品信息">···</button>
@@ -59,8 +58,7 @@
         </div>
         <div class="history" id="history" aria-live="polite" aria-relevant="additions text">
           <section class="welcome" id="welcome">
-            <div class="welcome-orb" aria-hidden="true"><span>✦</span></div>
-            <div class="welcome-kicker">A LITTLE SPACE FOR YOU</div>
+            <div class="welcome-orb" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21v-8"/><path d="M12 13C6 13 4 9 4 5c4 0 8 2 8 8Z"/><path d="M12 15c0-5 3-8 8-9 0 5-2 9-8 9Z"/></svg></div>
             <h2>你好，很高兴认识你。</h2>
             <p class="welcome-description">这里没有必须完成的目标，也不需要刻意表现。<br>你可以聊聊今天，也可以说说那些一直放在心里的事。</p>
             <div class="meaning-intro" id="meaning-intro">
@@ -98,10 +96,10 @@
   <dialog class="search-dialog" id="search-dialog">
     <form class="search-panel" id="search-form">
       <div class="dialog-heading">
-        <div><span class="dialog-kicker">YOUR CONVERSATION</span><h2>搜索聊天记录</h2></div>
+        <div><h2>搜索聊天记录</h2></div>
         <button class="dialog-close" id="search-close" type="button" aria-label="关闭">×</button>
       </div>
-      <label class="search-input-wrap"><span aria-hidden="true">⌕</span><input id="search-query" type="search" maxlength="120" placeholder="搜索关键词…" autocomplete="off"></label>
+      <label class="search-input-wrap"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg></span><input id="search-query" type="search" maxlength="120" placeholder="搜索关键词…" autocomplete="off"></label>
       <div class="date-filters">
         <label>开始日期<input id="search-from" type="date"></label>
         <label>结束日期<input id="search-to" type="date"></label>
@@ -113,8 +111,8 @@
   </dialog>
   <dialog class="search-dialog" id="exploration-dialog">
     <div class="search-panel">
-      <div class="dialog-heading"><div><span class="dialog-kicker">PERSONAL MEANING DESIGN</span><h2>人生意义探索</h2></div><button class="dialog-close" id="exploration-close" type="button" aria-label="关闭">×</button></div>
-      <p>每一次探索都独立保存。你可以继续上一次，也可以开启一次新的探索。与日常聊天共享长期记忆和个人理解。</p>
+      <div class="dialog-heading"><div><h2>人生意义探索</h2></div><button class="dialog-close" id="exploration-close" type="button" aria-label="关闭">×</button></div>
+      <p>每次探索独立保存，可以继续上一次，也可以重新开始。</p>
       <button class="search-submit" id="exploration-new" type="button">开始新的探索</button>
       <div class="search-results" id="exploration-list" aria-live="polite"></div>
     </div>
