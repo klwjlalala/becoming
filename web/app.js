@@ -424,7 +424,7 @@ function sendMessage(raw,context=null){
   if(state.demo){state.demo=false;$('demo-notice').hidden=true;$('history').replaceChildren();}
   $('message').value='';resizeComposer();
   const requestId=crypto.randomUUID(),pending=createPendingGroup(text);
-  return runRequest(text,requestId,pending.group,pending.assistant);
+  return runRequest(text,requestId,pending.group,pending.assistant,context);
 }
 function updateSendState(){
   const hasText=$('message').value.trim().length>0;
