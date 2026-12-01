@@ -47,22 +47,23 @@ def run_case(browser, base, scenario):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     try:
-        page.goto(base)
-        expect(page.locator("#connection-indicator")).to_have_class("online-indicator connected")
+        page.goto(base + ("/?chat=1" if scenario == "history" else ""))
+        expect(page.locator("#connection-warning")).to_be_hidden()
         if scenario == "history":
             expect(page.locator(".turn-group")).not_to_have_count(0)
             expect(page.locator("#meaning-first")).to_have_count(0)
         elif scenario == "demo":
+            page.locator("#global-chat-button").click()
             expect(page.locator("#meaning-first")).to_be_visible()
             page.locator("#demo-open").click()
             expect(page.locator("#demo-notice")).to_be_visible()
             expect(page.locator("#meaning-first")).to_have_count(0)
         else:
-            expect(page.locator("#meaning-first")).to_be_visible()
+            expect(page.locator(".first-run-intro")).to_be_visible()
 
         with page.expect_response(lambda res: res.request.method == "POST" and "/api/meaning-explorations" in res.url) as creation:
             if scenario == "welcome":
-                page.locator("#meaning-first").click()
+                page.locator('[data-action="first-run-explore"]').click()
             else:
                 page.locator("#exploration-open").click()
                 expect(page.locator("#exploration-dialog")).to_be_visible()
@@ -97,13 +98,15 @@ def run_product_case(browser, base):
     page.on("pageerror", lambda error: errors.append(str(error)))
     try:
         page.goto(base)
-        expect(page.locator("#connection-indicator")).to_have_class("online-indicator connected")
-        expect(page.locator("#meaning-first")).to_be_visible()
+        expect(page.locator("#connection-warning")).to_be_hidden()
+        expect(page.locator(".first-run-intro")).to_be_visible()
+        page.locator('[data-action="first-run-dismiss"]').click()
+        expect(page.locator(".first-run-intro")).to_have_count(0)
         page.locator('[data-nav="future"]').click()
         expect(page.locator(".module-intro h2")).to_contain_text("你想把人生带向哪里？")
         expect(page.locator(".eyebrow,.welcome-kicker,.module-kicker,.section-kicker,.card-eyebrow")).to_have_count(0)
-        expect(page.locator('[data-nav="future"] .nav-indicator')).to_have_css("opacity", "1")
-        expect(page.locator('[data-nav="now"] .nav-indicator')).to_have_css("opacity", "0")
+        expect(page.locator('[data-nav="future"]')).to_have_attribute("aria-current", "page")
+        expect(page.locator('[data-nav="now"]')).not_to_have_attribute("aria-current", "page")
 
         page.locator("#goal-text").fill("开发一款自己的游戏")
         with page.expect_response(lambda res: res.request.method == "POST" and res.url.endswith("/api/goals")) as created_goal:
@@ -135,11 +138,11 @@ def run_product_case(browser, base):
         page.locator("#global-chat-button").click()
 
         page.locator('[data-nav="now"]').click()
-        expect(page.locator(".module-intro h2")).to_contain_text("现在")
+        expect(page.locator(".module-intro h2")).to_contain_text("此刻，你想投入什么？")
         assert page.locator("#learning-list").evaluate("(el) => el.getBoundingClientRect().top < window.innerHeight")
         assert page.locator(".product-card > p").first.evaluate("(el) => getComputedStyle(el).fontSize") == "13px"
-        expect(page.locator('[data-nav="now"] .nav-indicator')).to_have_css("opacity", "1")
-        expect(page.locator('[data-nav="future"] .nav-indicator')).to_have_css("opacity", "0")
+        expect(page.locator('[data-nav="now"]')).to_have_attribute("aria-current", "page")
+        expect(page.locator('[data-nav="future"]')).not_to_have_attribute("aria-current", "page")
         page.locator("#learning-topic").fill("Python 异步编程")
         page.locator("#learning-intention").fill("理解事件循环并完成练习")
         with page.expect_response(lambda res: res.request.method == "POST" and res.url.endswith("/api/learning")) as created_learning:
@@ -172,6 +175,8 @@ def run_product_case(browser, base):
         page.evaluate("() => { Date.now = window.realDateNow; delete window.realDateNow; delete window.advanceTestClock; }")
 
         page.locator('[data-nav="past"]').click()
+        expect(page.locator("#history-stats")).to_have_count(0)
+        expect(page.locator(".module-intro h2")).to_contain_text("一路走来的记录")
         expect(page.locator("#past-learning")).to_contain_text("Python 异步编程")
         page.locator("#past-learning .history-learning summary").first.click()
         expect(page.locator("#past-learning .history-goal-body").first).to_contain_text("理解事件循环并完成练习")
