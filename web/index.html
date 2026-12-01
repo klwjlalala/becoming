@@ -15,15 +15,15 @@
         <span class="brand-mark" aria-hidden="true">✦</span>
         <span class="brand-copy"><strong>成为更好的自己</strong><small>GROW AT YOUR OWN PACE</small></span>
       </a>
-      <nav class="primary-nav">
-        <button class="nav-item active" type="button" data-nav="friend" aria-current="page">
-          <span class="nav-icon" aria-hidden="true">◉</span><span class="nav-label">AI 好友</span><span class="nav-indicator"></span>
+      <nav class="primary-nav" aria-label="人生时间维度">
+        <button class="nav-item" type="button" data-nav="future">
+          <span class="nav-icon" aria-hidden="true">◇</span><span class="nav-label">未来</span><span class="nav-indicator"></span>
         </button>
-        <button class="nav-item" type="button" data-nav="actions" aria-disabled="true" title="后续阶段开放">
-          <span class="nav-icon" aria-hidden="true">☷</span><span class="nav-label">我的行动</span><span class="nav-soon">后续</span>
+        <button class="nav-item" type="button" data-nav="now">
+          <span class="nav-icon" aria-hidden="true">☀</span><span class="nav-label">现在</span><span class="nav-indicator"></span>
         </button>
-        <button class="nav-item" type="button" data-nav="about" aria-disabled="true" title="后续阶段开放">
-          <span class="nav-icon" aria-hidden="true">◎</span><span class="nav-label">关于我</span><span class="nav-soon">后续</span>
+        <button class="nav-item" type="button" data-nav="past">
+          <span class="nav-icon" aria-hidden="true">↶</span><span class="nav-label">过去</span><span class="nav-indicator"></span>
         </button>
       </nav>
       <div class="sidebar-bottom">
@@ -43,6 +43,7 @@
           </div>
         </div>
         <div class="topbar-actions">
+          <button class="icon-button global-chat-button" id="global-chat-button" type="button">和 AI 聊聊</button>
           <button class="icon-button search-button" id="search-open" type="button" aria-label="搜索聊天记录" title="搜索聊天记录"><span aria-hidden="true">⌕</span><span class="search-label">搜索聊天</span></button>
           <button class="icon-button" id="exploration-open" type="button" title="人生意义探索">人生意义探索</button>
           <button class="icon-button" id="exploration-back" type="button" hidden>返回 AI 好友</button>
@@ -50,7 +51,8 @@
         </div>
       </header>
 
-      <section class="chat-stage" aria-label="长期聊天">
+      <section class="product-stage" id="product-stage" aria-live="polite"></section>
+      <section class="chat-stage" id="chat-stage" aria-label="长期聊天" hidden>
         <div class="history-toolbar">
           <button class="load-older" id="load-older" type="button" hidden>↑ 查看更早的消息</button>
           <div class="demo-notice" id="demo-notice" hidden><span>示例体验</span> 以下内容为虚构数据，不会写入你的真实记录<button id="demo-exit" type="button">退出示例</button></div>
@@ -118,5 +120,6 @@
     </div>
   </dialog>
   <script type="module" src="/app.js"></script>
+  <script type="module" src="/product.js"></script>
 </body>
 </html>
