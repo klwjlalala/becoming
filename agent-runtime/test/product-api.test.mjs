@@ -1,0 +1,113 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {createServer as createHttpServer} from 'node:http';
+import {createServer as createNetServer} from 'node:net';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {setTimeout as delay} from 'node:timers/promises';
+
+async function freePort(){
+  const server=createNetServer();
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const port=server.address().port;
+  await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));
+  return port;
+}
+async function jsonRequest(base,path,method='GET',payload=null){
+  const headers=payload===null?{}:{'content-type':'application/json','origin':base};
+  const response=await fetch(base+path,{method,headers,body:payload===null?undefined:JSON.stringify(payload)});
+  return {response,data:await response.json().catch(()=>({}))};
+}
+
+test('three-space product APIs persist goals, learning, practice and past records',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'becoming-product-'));
+  const gateway=createHttpServer((req,res)=>{res.writeHead(404);res.end();});
+  await new Promise(resolve=>gateway.listen(0,'127.0.0.1',resolve));
+  const port=await freePort(),base='http://127.0.0.1:'+port;
+  const runtimeDir=fileURLToPath(new URL('..',import.meta.url));
+  const child=spawn(process.execPath,['server.mjs'],{
+    cwd:runtimeDir,stdio:'ignore',
+    env:{...process.env,BECOMING_LOCAL_PORT:String(port),BECOMING_LOCAL_DB:join(dir,'agent.sqlite3'),BECOMING_LOCAL_GROWTH_DB:join(dir,'growth.sqlite3'),BECOMING_GATEWAY:'http://127.0.0.1:'+gateway.address().port,BECOMING_ENABLE_LONG_MEMORY:'0',BECOMING_ENABLE_PERSONAL_UNDERSTANDING:'0'}
+  });
+  try{
+    let ready=false;
+    for(let i=0;i<60;i++){
+      try{const response=await fetch(base+'/api/status');if(response.ok){ready=true;break;}}catch{}
+      await delay(50);
+    }
+    assert.equal(ready,true,'product API server did not become ready');
+
+    const page=await fetch(base+'/');
+    assert.equal(page.status,200);
+    const html=await page.text();
+    for(const section of ['future','now','past'])assert.match(html,new RegExp('data-nav="'+section+'"'));
+    assert.match(html,/id="global-chat-button"/);
+    const productScript=await fetch(base+'/product.js');
+    assert.equal(productScript.status,200);
+    assert.match(await productScript.text(),/becoming:toggle-chat/);
+
+    let result=await jsonRequest(base,'/api/goals');
+    assert.equal(result.response.status,200);assert.deepEqual(result.data.goals,[]);
+    result=await jsonRequest(base,'/api/past');
+    assert.equal(result.response.status,200);assert.deepEqual(result.data.learning_records,[]);assert.deepEqual(result.data.practice_records,[]);
+
+    result=await jsonRequest(base,'/api/goals','POST',{text:'开发一款自己的游戏'});
+    assert.equal(result.response.status,201);
+    const goal=result.data.goal;assert.equal(goal.text,'开发一款自己的游戏');assert.equal(goal.status,'active');
+
+    result=await jsonRequest(base,'/api/goals/'+goal.id+'/actions','POST',{text:'完成一个可运行的原型'});
+    assert.equal(result.response.status,201);
+    const action=result.data.record;assert.equal(action.kind,'action');assert.equal(action.status,'pending');
+
+    result=await jsonRequest(base,'/api/goals/items/'+action.id,'PATCH',{status:'done'});
+    assert.equal(result.response.status,200);assert.equal(result.data.record.status,'done');
+
+    result=await jsonRequest(base,'/api/goals/'+goal.id+'/reflections','POST',{text:'第一次原型运行成功'});
+    assert.equal(result.response.status,201);assert.equal(result.data.record.kind,'reflection');
+
+    result=await jsonRequest(base,'/api/goals/items/'+goal.id,'PATCH',{status:'paused'});
+    assert.equal(result.response.status,200);assert.equal(result.data.record.status,'paused');
+
+    result=await jsonRequest(base,'/api/goals/'+goal.id);
+    assert.equal(result.response.status,200);assert.equal(result.data.goal.status,'paused');assert.equal(result.data.items.length,2);
+
+    result=await jsonRequest(base,'/api/learning','POST',{topic:'Python 异步编程',intention:'理解事件循环并完成练习'});
+    assert.equal(result.response.status,201);
+    const learning=result.data.record;assert.equal(learning.status,'active');
+
+    result=await jsonRequest(base,'/api/learning/'+learning.id,'PATCH',{notes:'已理解 Promise 与 async/await',status:'completed'});
+    assert.equal(result.response.status,200);assert.equal(result.data.record.status,'completed');assert.equal(result.data.record.notes,'已理解 Promise 与 async/await');
+
+    result=await jsonRequest(base,'/api/learning','POST',{topic:''});
+    assert.equal(result.response.status,400);
+
+    result=await jsonRequest(base,'/api/practice','POST',{kind:'meditation',title:'呼吸觉察',duration_seconds:180,completed_seconds:165});
+    assert.equal(result.response.status,201);assert.equal(result.data.record.completed_seconds,165);
+
+    result=await jsonRequest(base,'/api/practice','POST',{kind:'meditation',title:'无效练习',duration_seconds:60,completed_seconds:61});
+    assert.equal(result.response.status,400);
+
+    result=await jsonRequest(base,'/api/past');
+    assert.equal(result.response.status,200);
+    assert.equal(result.data.learning_records.length,1);
+    assert.equal(result.data.practice_records.length,1);
+    assert.equal(result.data.goals.length,1);
+    assert.equal(result.data.goals[0].entries.length,2);
+
+    result=await jsonRequest(base,'/api/goals/items/'+action.id,'DELETE');
+    assert.equal(result.response.status,200);
+    result=await jsonRequest(base,'/api/goals/'+goal.id);
+    assert.equal(result.data.items.length,1);
+
+    const denied=await fetch(base+'/api/goals',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text:'cross-origin'})});
+    assert.equal(denied.status,403);
+  }finally{
+    child.kill('SIGTERM');
+    await delay(100);
+    await new Promise(resolve=>gateway.close(resolve));
+    rmSync(dir,{recursive:true,force:true});
+  }
+});
