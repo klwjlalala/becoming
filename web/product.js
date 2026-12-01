@@ -8,7 +8,7 @@ function esc(value){
 }
 function dateValue(value){
   if(!value)return 0;
-  const normalized=typeof value==='string'&&/^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$/.test(value)?value.replace(' ','T')+'Z':value;
+  const normalized=typeof value==='string'&&/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)?value.replace(' ','T')+'Z':value;
   const timestamp=new Date(normalized).getTime();
   return Number.isNaN(timestamp)?0:timestamp;
 }
