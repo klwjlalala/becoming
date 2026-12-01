@@ -175,6 +175,8 @@ def run_product_case(browser, base):
         page.locator("#past-learning .history-learning summary").first.click()
         expect(page.locator("#past-learning .history-goal-body").first).to_contain_text("理解事件循环并完成练习")
         expect(page.locator("#past-learning .history-goal-body").first).to_contain_text("已理解 Promise 与 async/await")
+        expect(page.locator("#past-timeline")).to_contain_text("已理解 Promise 与 async/await")
+        expect(page.locator("#past-timeline")).to_contain_text("第一次原型测试成功")
         expect(page.locator("#past-practice")).to_contain_text("呼吸觉察")
         expect(page.locator("#past-goals")).to_contain_text("开发一款自己的游戏")
         page.locator("#past-goals .history-goal summary").first.click()
