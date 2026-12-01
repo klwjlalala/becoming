@@ -347,20 +347,14 @@ if(!hadWorkspace&&!params.has('section')&&!params.has('exploration')&&!params.ha
 state.firstRunIntro=localStorage.getItem('becoming-intro-pending')==='1'&&!localStorage.getItem('becoming-intro-seen');
 if(params.has('exploration')){
   state.section=params.get('section')||localStorage.getItem('becoming-section')||'future';
-  document.querySelectorAll('[data-nav]').forEach(button=>button.classList.toggle('active',button.dataset.nav===state.section));
+  document.querySelectorAll('[data-nav]').forEach(button=>{
+    const active=button.dataset.nav===state.section;
+    button.classList.toggle('active',active);
+    if(active)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');
+  });
   openChat();
 }else{
   const requested=params.get('section'),saved=localStorage.getItem('becoming-section');
   showSection(requested||saved||'future');
   if(params.has('chat'))openChat();
-}else{
-  const requested=params.get('section'),saved=localStorage.getItem('becoming-section');
-  if(requested||saved)showSection(requested||saved);
-  else{
-    state.section='future';
-    localStorage.setItem('becoming-section','future');
-    document.querySelectorAll('[data-nav]').forEach(button=>button.classList.toggle('active',button.dataset.nav==='future'));
-    openChat();
-    document.querySelector('.heading-line h1').textContent='AI 好友';
-  }
 }
