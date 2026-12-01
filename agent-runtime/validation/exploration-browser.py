@@ -142,6 +142,9 @@ def run_product_case(browser, base):
         expect(page.locator("#past-learning")).to_contain_text("Python 异步编程")
         expect(page.locator("#past-practice")).to_contain_text("呼吸觉察")
         expect(page.locator("#past-goals")).to_contain_text("开发一款自己的游戏")
+        page.locator("#past-goals .history-goal summary").first.click()
+        expect(page.locator("#past-goals .history-goal-body").first).to_contain_text("完成一个可运行的原型")
+        expect(page.locator("#past-goals .history-goal-body").first).to_contain_text("第一次原型测试成功")
 
         page.locator("#past-analysis-question").fill("分析我最近的学习、修炼和目标推进情况")
         with page.expect_response(lambda res: res.request.method == "POST" and "/api/chat/stream" in res.url) as analysis:
