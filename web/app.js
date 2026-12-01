@@ -436,7 +436,11 @@ function resizeComposer(){
 }
 function setTheme(theme){
   document.documentElement.dataset.theme=theme;localStorage.setItem('becoming-theme',theme);
-  $('theme-toggle').querySelector('.nav-label').textContent=theme==='dark'?'切换浅色':'切换深色';
+  const button=$('theme-toggle');
+  if(button){
+    const label=theme==='dark'?'切换浅色模式':'切换深色模式';
+    button.setAttribute('aria-label',label);button.title=label;
+  }
 }
 function showDemo(){
   state.demo=true;state.hasMore=false;$('load-older').hidden=true;$('welcome').hidden=true;$('demo-notice').hidden=false;
@@ -491,13 +495,12 @@ function showDemo(){
   history.scrollTop=history.scrollHeight;
 }
 async function updateStatus(){
+  const warning=$('connection-warning');
   try{
-    const status=await api('/api/status');$('connection-indicator').classList.add('connected');
-    const instruction=status.sessionInstruction?.active;
-    $('connection-label').textContent=instruction?'本地智能体已连接 · 指令已固定':'本地智能体已连接';
-    const jobs=status.jobs||{};$('connection-label').title='后台整理任务：'+(jobs.pending||0)+' 项等待中'+(instruction?'；本次会话已固定自定义指令（'+status.sessionInstruction.characters+' 字）':'');
+    await api('/api/status');
+    if(warning)warning.hidden=true;
   }catch{
-    $('connection-indicator').classList.remove('connected');$('connection-label').textContent='本地服务暂不可用';
+    if(warning){warning.textContent='模型服务暂不可用';warning.hidden=false;}
   }
 }
 async function searchHistory(){
@@ -551,14 +554,14 @@ async function newExploration(){
 $('exploration-open').addEventListener('click',openExplorations);
 $('exploration-close').addEventListener('click',()=>$('exploration-dialog').close());
 $('exploration-new').addEventListener('click',newExploration);
-$('exploration-back').addEventListener('click',()=>{if(state.busy){toast('请先停止当前回复');return;}location.href='/';});
+$('exploration-back').addEventListener('click',()=>{if(state.busy){toast('请先停止当前回复');return;}location.href='/?chat=1';});
 $('meaning-first').addEventListener('click',()=>explorationId?sendMessage(MEANING_START):newExploration());
-$('meaning-skip').addEventListener('click',()=>{if(explorationId){location.href='/';return;}localStorage.setItem('becoming-meaning-intro-skipped','1');$('meaning-intro').hidden=true;$('message').focus();});
+$('meaning-skip').addEventListener('click',()=>{if(explorationId){location.href='/?chat=1';return;}localStorage.setItem('becoming-meaning-intro-skipped','1');$('meaning-intro').hidden=true;$('message').focus();});
 if(explorationId){
   document.querySelector('.heading-line h1').textContent='人生意义探索';
   $('exploration-back').hidden=false;
   welcomeNode.querySelector('h2').textContent='开始这一次探索';
-  welcomeNode.querySelector('.welcome-description').textContent='从日常生活出发，慢慢认识自己。你可以随时暂停，返回 AI 好友。';
+  welcomeNode.querySelector('.welcome-description').textContent='从日常生活出发，慢慢认识自己。你可以随时暂停，返回聊聊。';
   welcomeNode.querySelector('.starter-prompts').hidden=true;
   $('demo-open').hidden=true;
   $('meaning-skip').textContent='返回 AI 好友';
@@ -585,7 +588,7 @@ document.querySelectorAll('[data-nav]').forEach(button=>button.addEventListener(
 }));
 $('global-chat-button').addEventListener('click',()=>window.dispatchEvent(new CustomEvent('becoming:toggle-chat')));
 $('settings-button').addEventListener('click',()=>toast('设置页面将在后续阶段开放'));
-$('more-button').addEventListener('click',()=>toast(explorationId?'本次探索独立保存，可以返回 AI 好友并随时继续':'这是你的长期日常会话，人生意义探索可单独开启'));
+
 $('theme-toggle').addEventListener('click',()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark'));
 setTheme(localStorage.getItem('becoming-theme')||'light');
 resizeComposer();
