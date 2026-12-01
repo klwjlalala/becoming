@@ -179,18 +179,20 @@ async function createLearning(event){
     openChat('我想开始学习「'+record.topic+'」。',true,{instruction:'作为学习伙伴，先了解用户已有基础和当前问题，再选择合适的解释、案例、图示或互动练习。不要默认安排课程或打卡计划。',data:{topic:record.topic,intention:record.intention||''}});
   }catch(error){toast(error.message);}finally{button.disabled=false;}
 }
-async function loadLearning(){
+async function loadLearning({openIds=[]}={}){
   const list=$('learning-list');if(!list)return;
   try{
     const {records=[]}=await api('/api/learning');state.learning=records;
     if(!records.length){list.innerHTML='<div class="empty-state"><strong>还没有学习记录</strong><span>开始一个你感兴趣的主题，它就会出现在这里。</span></div>';return;}
-    list.innerHTML=records.map(record=>`<details class="learning-record"><summary><span><strong>${esc(record.topic)}</strong><small>${dateText(record.created_at)} · ${statusLabel(record.status)}</small></span><span class="record-chevron">⌄</span></summary><div class="learning-record-body">${record.intention?'<p class="record-intention">'+esc(record.intention)+'</p>':''}<form class="learning-update-form" data-id="${esc(record.id)}"><label>学习笔记（可选）</label><textarea name="notes" rows="3" maxlength="4000" placeholder="记录重要概念、问题或自己的理解…">${esc(record.notes)}</textarea><div class="inline-form"><select name="status"><option value="active" ${record.status==='active'?'selected':''}>进行中</option><option value="paused" ${record.status==='paused'?'selected':''}>已暂停</option><option value="completed" ${record.status==='completed'?'selected':''}>已完成</option></select><button class="secondary-button" type="submit">保存记录</button></div></form><button class="text-button" data-action="continue-learning" data-id="${esc(record.id)}" type="button">继续和智能体学习 →</button></div></details>`).join('');
+    list.innerHTML=records.map(record=>`<details class="learning-record" data-id="${esc(record.id)}"><summary><span><strong>${esc(record.topic)}</strong><small>${dateText(record.created_at)} · ${statusLabel(record.status)}</small></span><span class="record-chevron">⌄</span></summary><div class="learning-record-body">${record.intention?'<p class="record-intention">'+esc(record.intention)+'</p>':''}<form class="learning-update-form" data-id="${esc(record.id)}"><label>学习笔记（可选）</label><textarea name="notes" rows="3" maxlength="4000" placeholder="记录重要概念、问题或自己的理解…">${esc(record.notes)}</textarea><div class="inline-form"><select name="status"><option value="active" ${record.status==='active'?'selected':''}>进行中</option><option value="paused" ${record.status==='paused'?'selected':''}>已暂停</option><option value="completed" ${record.status==='completed'?'selected':''}>已完成</option></select><button class="secondary-button" type="submit">保存记录</button></div></form><button class="text-button" data-action="continue-learning" data-id="${esc(record.id)}" type="button">继续和智能体学习 →</button></div></details>`).join('');
     list.querySelectorAll('.learning-update-form').forEach(form=>form.addEventListener('submit',updateLearning));
+    list.querySelectorAll('.learning-record').forEach(item=>{item.open=openIds.includes(item.dataset.id);});
   }catch(error){list.innerHTML='<div class="empty-state error-state">'+esc(error.message)+'</div>';}
 }
 async function updateLearning(event){
-  event.preventDefault();const form=event.currentTarget;
-  try{await api('/api/learning/'+encodeURIComponent(form.dataset.id),{method:'PATCH',body:json({notes:form.querySelector('[name="notes"]').value,status:form.querySelector('[name="status"]').value})});toast('学习记录已更新');loadLearning();}
+  event.preventDefault();const form=event.currentTarget,list=$('learning-list');
+  const openIds=[...list.querySelectorAll('.learning-record[open]')].map(item=>item.dataset.id);
+  try{await api('/api/learning/'+encodeURIComponent(form.dataset.id),{method:'PATCH',body:json({notes:form.querySelector('[name="notes"]').value,status:form.querySelector('[name="status"]').value})});toast('学习记录已更新');await loadLearning({openIds});}
   catch(error){toast(error.message);}
 }
 function continueLearning(id){
@@ -253,7 +255,7 @@ async function renderPast(){
     const data=await api('/api/past');state.past=data;
     const learning=data.learning_records||[],practice=data.practice_records||[],goals=data.goals||[],explorations=data.meaning_explorations||[];
     $('history-stats').innerHTML=[['学习主题',learning.length,'已保存的学习记录'],['修炼练习',practice.length,'实际完成的练习'],['目标与探索',goals.length+explorations.length,'目标及人生探索']].map(([label,count,description])=>`<div class="stat-card"><strong>${count}</strong><span>${label}</span><small>${description}</small></div>`).join('');
-    $('past-learning').innerHTML=learning.length?learning.map(item=>`<article class="history-row"><div><strong>${esc(item.topic)}</strong><p>${esc(item.intention||item.notes||'没有添加额外说明')}</p></div><small>${dateText(item.created_at)} · ${statusLabel(item.status)}</small></article>`).join(''):'<div class="empty-inline">还没有学习记录。</div>';
+    $('past-learning').innerHTML=learning.length?learning.map(item=>`<details class="history-goal history-learning"><summary><span><strong>${esc(item.topic)}</strong><small>${statusLabel(item.status)} · ${dateText(item.created_at)}</small></span><span class="history-goal-count">查看详情</span></summary><div class="history-goal-body"><div><b>学习目标</b><p>${esc(item.intention||'未设置')}</p></div><div><b>学习笔记</b><p>${esc(item.notes||'尚未记录')}</p></div></div></details>`).join(''):'<div class="empty-inline">还没有学习记录。</div>';
     $('past-practice').innerHTML=practice.length?practice.map(item=>`<article class="history-row"><div><strong>${esc(item.title)}</strong><p>完成 ${durationText(item.completed_seconds)} · 计划 ${durationText(item.duration_seconds)}</p></div><small>${dateText(item.completed_at)}</small></article>`).join(''):'<div class="empty-inline">还没有修炼记录。</div>';
     $('past-goals').innerHTML=goals.length?goals.map(goal=>{
       const entries=goal.entries||[],actions=entries.filter(item=>item.kind==='action'),reflections=entries.filter(item=>item.kind==='reflection');
