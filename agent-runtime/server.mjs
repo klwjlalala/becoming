@@ -81,7 +81,7 @@ createServer(async(req,res)=>{
   }
   if(req.method==='GET'&&p==='/api/status'){const instruction=store.getInstructions(conversationId);return json(res,200,{jobs:store.jobCounts(),memoryEnabled:!!memory,conversationId,sessionInstruction:instruction?{active:true,version:instruction.version,characters:Array.from(instruction.content).length}: {active:false}});}
 
-  const validProductMutation=()=>req.headers.origin==='http://'+host&&req.headers['content-type']?.startsWith('application/json');
+  const validProductMutation=()=>req.headers.origin==='http://'+host&&(req.method==='DELETE'||req.headers['content-type']?.startsWith('application/json'));
   if(req.method==='GET'&&p==='/api/goals'){
     try{return json(res,200,{goals:growth.store.read('list_goals',{offset:0}).items});}
     catch{return json(res,500,{error:'Unable to load goals'});}
