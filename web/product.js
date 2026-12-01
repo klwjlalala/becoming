@@ -49,6 +49,9 @@ const iconPaths={
   search:'<circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/>',
   moon:'<path d="M20.5 15.5A8.5 8.5 0 0 1 8.5 3.5 8.5 8.5 0 1 0 20.5 15.5Z"/>',
   settings:'<circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.7a8 8 0 0 1-1.7 1l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.7-1l-1.7.7-1.4-2.4 1.4-1.1a8 8 0 0 1 0-2l-1.4-1.1 1.4-2.4 1.7.7a8 8 0 0 1 1.7-1l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.7 1l1.7-.7 1.4 2.4-1.4 1.1a8 8 0 0 1 0 2Z"/>',
+  arrow:'<path d="M5 12h14M13 6l6 6-6 6"/>',
+  arrowLeft:'<path d="M19 12H5m6 6-6-6 6-6"/>',
+  chevronDown:'<path d="m6 9 6 6 6-6"/>',
   message:'<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 9 9 0 0 1-4-.9L3 21l1.9-4.6a9 9 0 0 1-.9-4A8.5 8.5 0 0 1 12.5 4H13a8.5 8.5 0 0 1 8 7.5Z"/>'
 };
 function iconSvg(name){
@@ -111,7 +114,7 @@ async function loadGoals(){
   try{
     const {goals=[]}=await api('/api/goals');
     if(!goals.length){list.innerHTML='<div class="empty-state"><strong>还没有创建目标</strong><span>无论是一个小愿望，还是一件长期想做的事，都可以从这里开始。</span></div>';return;}
-    list.innerHTML=goals.map(goal=>`<article class="goal-row"><button class="goal-open" type="button" data-action="open-goal" data-id="${goal.id}"><span class="goal-row-main"><strong>${esc(goal.text)}</strong><small>${dateText(goal.created_at)}</small></span><span class="status-pill ${esc(goal.status)}">${statusLabel(goal.status)}</span><span class="goal-arrow">→</span></button></article>`).join('');
+    list.innerHTML=goals.map(goal=>`<article class="goal-row"><button class="goal-open" type="button" data-action="open-goal" data-id="${goal.id}"><span class="goal-row-main"><strong>${esc(goal.text)}</strong><small>${dateText(goal.created_at)}</small></span><span class="status-pill ${esc(goal.status)}">${statusLabel(goal.status)}</span><span class="goal-arrow" aria-hidden="true">${iconSvg('arrow')}</span></button></article>`).join('');
   }catch(error){list.innerHTML='<div class="empty-state error-state">'+esc(error.message)+'</div>';}
 }
 async function createGoal(event){
@@ -128,7 +131,7 @@ async function renderGoalDetail(id){
     const actions=items.filter(item=>item.kind==='action'),reflections=items.filter(item=>item.kind==='reflection');
     stage.innerHTML=`
       <div class="product-page">
-        <button class="back-link" data-action="goal-back" type="button">← 返回目标列表</button>
+        <button class="back-link" data-action="goal-back" type="button">${iconSvg('arrowLeft')} 返回目标列表</button>
         <section class="goal-detail-header"><div><h2>${esc(goal.text)}</h2><p>可以根据实际情况随时调整。</p></div><select id="goal-status" aria-label="目标状态"><option value="active" ${goal.status==='active'?'selected':''}>进行中</option><option value="paused" ${goal.status==='paused'?'selected':''}>已暂停</option><option value="completed" ${goal.status==='completed'?'selected':''}>已完成</option></select></section>
         <div class="detail-actions"><button class="primary-button" data-action="goal-ai" type="button">和智能体一起规划</button><button class="text-button danger-text" data-action="goal-delete" type="button">删除目标</button></div>
         <section class="product-card"><div class="section-heading compact-heading"><h3>推进过程</h3></div><p class="card-muted">需要时添加下一步行动。</p><form id="goal-action-form" class="inline-form"><input name="text" maxlength="2000" required placeholder="添加一个行动或下一步尝试"><button class="primary-button" type="submit">添加</button></form><div class="record-list">${actions.length?actions.map(item=>`<div class="record-row"><label class="action-check"><input type="checkbox" data-action="toggle-action" data-id="${item.id}" ${item.status==='done'?'checked':''}><span>${esc(item.text)}</span></label><span class="status-pill ${esc(item.status)}">${statusLabel(item.status)}</span></div>`).join(''):'<div class="empty-inline">还没有行动记录。需要时再添加即可。</div>'}</div></section>
@@ -169,7 +172,7 @@ function renderNow(){
         <section class="product-card meditation-card"><div class="card-heading">${cardIcon('wind')}<h3>呼吸觉察</h3></div><p>用几分钟练习自然呼吸，留意此刻的身体和感受。不适时随时停止。</p><div class="practice-controls"><label for="practice-duration">练习时长</label><select id="practice-duration"><option value="60">1 分钟</option><option value="180" selected>3 分钟</option><option value="300">5 分钟</option><option value="600">10 分钟</option></select></div><div class="breath-orb" id="breath-orb"><span id="breath-phase">准备好后开始</span></div><div class="practice-clock" id="practice-clock">03:00</div><div class="practice-actions"><button class="primary-button" id="practice-start" data-action="practice-start" type="button">开始练习</button><button class="secondary-button" id="practice-finish" data-action="practice-finish" type="button" hidden>结束并保存</button><button class="text-button" id="practice-cancel" data-action="practice-cancel" type="button" hidden>取消</button></div><div class="practice-hint" id="practice-hint">跟随呼吸的节奏即可。</div></section>
       </div>
       <section class="product-section"><div class="section-heading"><h3>认识自己</h3><span class="section-description">从真实经历中寻找线索</span></div><div class="product-grid three-columns">
-        <button class="prompt-card" data-action="prompt" data-prompt="我想聊聊自己的性格特点和行为模式。" type="button"><strong>性格与行为模式</strong><span>看看自己习惯如何思考和行动</span><i>开始交流 →</i></button>
+        <button class="prompt-card" data-action="prompt" data-prompt="我想聊聊自己的性格特点和行为模式。" type="button"><strong>性格与行为模式</strong><span>看看自己习惯如何思考和行动</span><i>开始交流</i></button>
         <button class="prompt-card" data-action="prompt" data-prompt="我想梳理自己的优势、兴趣和擅长的事情。" type="button"><strong>优势与兴趣</strong><span>发现让自己投入的事情</span><i>开始交流 →</i></button>
         <button class="prompt-card" data-action="prompt" data-prompt="你觉得我最近的状态怎么样？" type="button"><strong>最近的自己</strong><span>回看近期状态的变化</span><i>开始交流 →</i></button>
       </div></section>
@@ -190,7 +193,7 @@ async function loadLearning({openIds=[]}={}){
   try{
     const {records=[]}=await api('/api/learning');state.learning=records;
     if(!records.length){list.innerHTML='<div class="empty-state"><strong>还没有学习记录</strong><span>开始一个你感兴趣的主题，它就会出现在这里。</span></div>';return;}
-    list.innerHTML=records.map(record=>`<details class="learning-record" data-id="${esc(record.id)}"><summary><span><strong>${esc(record.topic)}</strong><small>${dateText(record.created_at)} · ${statusLabel(record.status)}</small></span><span class="record-chevron">⌄</span></summary><div class="learning-record-body">${record.intention?'<p class="record-intention">'+esc(record.intention)+'</p>':''}<form class="learning-update-form" data-id="${esc(record.id)}"><label>学习笔记（可选）</label><textarea name="notes" rows="3" maxlength="4000" placeholder="记录重要概念、问题或自己的理解…">${esc(record.notes)}</textarea><div class="inline-form"><select name="status"><option value="active" ${record.status==='active'?'selected':''}>进行中</option><option value="paused" ${record.status==='paused'?'selected':''}>已暂停</option><option value="completed" ${record.status==='completed'?'selected':''}>已完成</option></select><button class="secondary-button" type="submit">保存记录</button></div></form><button class="text-button" data-action="continue-learning" data-id="${esc(record.id)}" type="button">继续和智能体学习 →</button></div></details>`).join('');
+    list.innerHTML=records.map(record=>`<details class="learning-record" data-id="${esc(record.id)}"><summary><span><strong>${esc(record.topic)}</strong><small>${dateText(record.created_at)} · ${statusLabel(record.status)}</small></span><span class="record-chevron" aria-hidden="true">${iconSvg('chevronDown')}</span></summary><div class="learning-record-body">${record.intention?'<p class="record-intention">'+esc(record.intention)+'</p>':''}<form class="learning-update-form" data-id="${esc(record.id)}"><label>学习笔记（可选）</label><textarea name="notes" rows="3" maxlength="4000" placeholder="记录重要概念、问题或自己的理解…">${esc(record.notes)}</textarea><div class="inline-form"><select name="status"><option value="active" ${record.status==='active'?'selected':''}>进行中</option><option value="paused" ${record.status==='paused'?'selected':''}>已暂停</option><option value="completed" ${record.status==='completed'?'selected':''}>已完成</option></select><button class="secondary-button" type="submit">保存记录</button></div></form><button class="text-button" data-action="continue-learning" data-id="${esc(record.id)}" type="button">继续和智能体学习</button></div></details>`).join('');
     list.querySelectorAll('.learning-update-form').forEach(form=>form.addEventListener('submit',updateLearning));
     list.querySelectorAll('.learning-record').forEach(item=>{item.open=openIds.includes(item.dataset.id);});
   }catch(error){list.innerHTML='<div class="empty-state error-state">'+esc(error.message)+'</div>';}
