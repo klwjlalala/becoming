@@ -239,7 +239,8 @@ function createMessage(role,text,turnId=null,createdAt=null,contentBlocks=[]){
   const row=document.createElement('article');row.className='message-row '+role;
   if(turnId)row.dataset.turnId=turnId;
   const avatar=document.createElement('div');avatar.className='message-avatar '+(role==='assistant'?'assistant-avatar':'user-avatar');
-  avatar.textContent=role==='assistant'?'✦':'你';
+  if(role==='assistant')avatar.innerHTML='<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21v-8"/><path d="M12 13C6 13 4 9 4 5c4 0 8 2 8 8Z"/><path d="M12 15c0-5 3-8 8-9 0 5-2 9-8 9Z"/></svg>';
+  else avatar.textContent='你';
   const body=document.createElement('div');body.className='message-body';
   const meta=document.createElement('div');meta.className='message-meta';
   const name=document.createElement('span');name.className='message-name';name.textContent=role==='assistant'?'AI 好友':'你';
@@ -262,7 +263,7 @@ function createMessage(role,text,turnId=null,createdAt=null,contentBlocks=[]){
 function renderGrowthCard(pending){
   const preview=pending?.preview;if(!preview)return null;
   const card=document.createElement('section');card.className='inline-card confirmation-card';
-  const icon=document.createElement('div');icon.className='inline-card-icon';icon.textContent='↗';
+  const icon=document.createElement('div');icon.className='inline-card-icon';icon.innerHTML='<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
   const content=document.createElement('div');content.className='inline-card-content';
   const title=document.createElement('strong');title.textContent='有一项变更需要你确认';
   const description=document.createElement('p'),args=preview.args||{};
@@ -374,11 +375,11 @@ function createPendingGroup(text){
   group.append(user.row,assistant.row);$('history').append(group);$('history').scrollTop=$('history').scrollHeight;
   return {group,assistant};
 }
-function addRetry(assistant,text,requestId,group,statusLabel){
+function addRetry(assistant,text,requestId,group,statusLabel,context=null){
   assistant.actions.replaceChildren();assistant.meta.querySelector('.message-time').textContent=statusLabel;
-  assistant.actions.append(makeButton('重试','message-action retry-action',()=>runRequest(text,requestId,group,assistant)));
+  assistant.actions.append(makeButton('重试','message-action retry-action',()=>runRequest(text,requestId,group,assistant,context)));
 }
-async function runRequest(text,requestId,group,assistant){
+async function runRequest(text,requestId,group,assistant,context=null){
   if(state.busy)return;
   state.busy=true;state.controller=new AbortController();
   $('send-button').hidden=true;$('stop-button').hidden=false;$('message').disabled=true;
@@ -388,7 +389,7 @@ async function runRequest(text,requestId,group,assistant){
   try{
     const response=await fetch(explorationPath('/api/chat/stream'),{
       method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({text,request_id:requestId}),signal:state.controller.signal
+      body:JSON.stringify({text,request_id:requestId,...(context?{context}:{})}),signal:state.controller.signal
     });
     if(!response.ok){const body=await response.json().catch(()=>({}));throw new Error(body.error||'发送失败');}
     const turn=await consumeStream(response,(name,payload)=>{
@@ -409,7 +410,7 @@ async function runRequest(text,requestId,group,assistant){
         notice.textContent=stopped?'回复已停止，以上内容未保存。':'回复中断，以上内容未保存。';
         assistant.bubble.after(notice);
       }
-      addRetry(assistant,text,requestId,group,stopped?'已停止 · 未保存':'发送失败 · 未保存');
+      addRetry(assistant,text,requestId,group,stopped?'已停止 · 未保存':'发送失败 · 未保存',context);
       toast(stopped?'已停止生成':error.message);
     }
   }finally{
@@ -417,13 +418,13 @@ async function runRequest(text,requestId,group,assistant){
     $('stop-button').hidden=true;$('send-button').hidden=false;updateSendState();$('message').focus();
   }
 }
-function sendMessage(raw){
+function sendMessage(raw,context=null){
   const text=(raw??$('message').value).trim();if(!text||state.busy)return;
   if(explorationId&&!state.turns.length&&text!==MEANING_START){toast('请先开始人生意义探索');return;}
   if(state.demo){state.demo=false;$('demo-notice').hidden=true;$('history').replaceChildren();}
   $('message').value='';resizeComposer();
   const requestId=crypto.randomUUID(),pending=createPendingGroup(text);
-  return runRequest(text,requestId,pending.group,pending.assistant);
+  return runRequest(text,requestId,pending.group,pending.assistant,context);
 }
 function updateSendState(){
   const hasText=$('message').value.trim().length>0;
@@ -453,7 +454,7 @@ function showDemo(){
     history.append(group);
   }
   const insight=document.createElement('section');insight.className='inline-card insight-card';
-  const icon=document.createElement('div');icon.className='inline-card-icon insight-icon';icon.textContent='✧';
+  const icon=document.createElement('div');icon.className='inline-card-icon insight-icon';icon.innerHTML='<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 3.5C11 3 5 6.5 5 13a6 6 0 0 0 6 6c6.5 0 10-6 9.5-15.5Z"/><path d="M3 21c3-5 7-8 13-11"/></svg>';
   const content=document.createElement('div');content.className='inline-card-content';
   const title=document.createElement('strong');title.textContent='一个关于你的观察';
   const copy=document.createElement('p');copy.textContent='你可能更容易在方向清晰、一次只关注一件事的时候开始行动。这是一个暂时的观察，不是对你的定论。';
@@ -464,7 +465,7 @@ function showDemo(){
   insight.append(icon,content,actions);history.append(insight);
 
   const tasks=document.createElement('section');tasks.className='inline-card task-card';
-  const taskIcon=document.createElement('div');taskIcon.className='inline-card-icon';taskIcon.textContent='☷';
+  const taskIcon=document.createElement('div');taskIcon.className='inline-card-icon';taskIcon.innerHTML='<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3 6 1 1 2-2m-3 7 1 1 2-2m-3 7 1 1 2-2"/></svg>';
   const taskContent=document.createElement('div');taskContent.className='inline-card-content';
   const taskTitle=document.createElement('strong');taskTitle.textContent='你今天的任务（示例）';
   const list=document.createElement('div');list.className='demo-task-list';
@@ -564,6 +565,7 @@ if(explorationId){
 }else if(localStorage.getItem('becoming-meaning-intro-skipped')==='1')$('meaning-intro').hidden=true;
 
 $('chat-form').addEventListener('submit',event=>{event.preventDefault();sendMessage();});
+window.addEventListener('becoming:send-message',event=>{const text=event.detail?.text;if(typeof text==='string'&&text.trim())sendMessage(text,event.detail?.context??null);});
 $('message').addEventListener('input',resizeComposer);
 $('message').addEventListener('keydown',event=>{
   if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();sendMessage();}
@@ -579,9 +581,9 @@ document.querySelectorAll('[data-prompt]').forEach(button=>button.addEventListen
   $('message').value=button.dataset.prompt;resizeComposer();$('message').focus();
 }));
 document.querySelectorAll('[data-nav]').forEach(button=>button.addEventListener('click',()=>{
-  if(button.dataset.nav==='friend'&&explorationId&&!state.busy){location.href='/';return;}
-  if(button.dataset.nav!=='friend')toast('这个空间将在后续阶段开放');
+  window.dispatchEvent(new CustomEvent('becoming:navigate',{detail:{section:button.dataset.nav}}));
 }));
+$('global-chat-button').addEventListener('click',()=>window.dispatchEvent(new CustomEvent('becoming:toggle-chat')));
 $('settings-button').addEventListener('click',()=>toast('设置页面将在后续阶段开放'));
 $('more-button').addEventListener('click',()=>toast(explorationId?'本次探索独立保存，可以返回 AI 好友并随时继续':'这是你的长期日常会话，人生意义探索可单独开启'));
 $('theme-toggle').addEventListener('click',()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark'));

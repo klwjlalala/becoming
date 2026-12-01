@@ -16,8 +16,14 @@ from playwright.sync_api import sync_playwright, expect
 ROOT = Path(__file__).resolve().parents[2]
 
 class Gateway(BaseHTTPRequestHandler):
+    requests = []
+
     def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        try:
+            Gateway.requests.append(json.loads(raw))
+        except (ValueError, TypeError):
+            pass
         if self.path == "/v1/llm/complete":
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -82,6 +88,116 @@ def run_case(browser, base, scenario):
     finally:
         ctx.close()
 
+
+def run_product_case(browser, base):
+    Gateway.requests.clear()
+    ctx = browser.new_context()
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    try:
+        page.goto(base)
+        expect(page.locator("#connection-indicator")).to_have_class("online-indicator connected")
+        expect(page.locator("#meaning-first")).to_be_visible()
+        page.locator('[data-nav="future"]').click()
+        expect(page.locator(".module-intro h2")).to_contain_text("你想把人生带向哪里？")
+        expect(page.locator(".eyebrow,.welcome-kicker,.module-kicker,.section-kicker,.card-eyebrow")).to_have_count(0)
+        expect(page.locator('[data-nav="future"] .nav-indicator')).to_have_css("opacity", "1")
+        expect(page.locator('[data-nav="now"] .nav-indicator')).to_have_css("opacity", "0")
+
+        page.locator("#goal-text").fill("开发一款自己的游戏")
+        with page.expect_response(lambda res: res.request.method == "POST" and res.url.endswith("/api/goals")) as created_goal:
+            page.locator("#goal-create-form button").click()
+        assert created_goal.value.status == 201
+        expect(page.locator(".goal-detail-header h2")).to_contain_text("开发一款自己的游戏")
+
+        page.locator("#goal-action-form input").fill("完成一个可运行的原型")
+        with page.expect_response(lambda res: res.request.method == "POST" and "/actions" in res.url) as created_action:
+            page.locator("#goal-action-form button").click()
+        assert created_action.value.status == 201
+        expect(page.locator(".record-row")).to_contain_text("完成一个可运行的原型")
+
+        page.locator("#goal-reflection-form textarea").fill("第一次原型测试成功")
+        with page.expect_response(lambda res: res.request.method == "POST" and "/reflections" in res.url) as created_reflection:
+            page.locator("#goal-reflection-form button").click()
+        assert created_reflection.value.status == 201
+        expect(page.locator(".reflection-row")).to_contain_text("第一次原型测试成功")
+
+        page.locator(".action-check input").check()
+        expect(page.locator(".record-row .status-pill")).to_contain_text("已完成")
+
+        with page.expect_response(lambda res: res.request.method == "POST" and "/api/chat/stream" in res.url) as goal_chat:
+            page.locator('[data-action="goal-ai"]').click()
+        assert goal_chat.value.status == 200
+        expect(page.locator(".turn-group .assistant .message-bubble").last).to_contain_text("测试回复")
+        expect(page.locator(".message-row.user .message-bubble").last).to_contain_text("我想和你聊聊这个目标：开发一款自己的游戏")
+        assert "开发一款自己的游戏" in Gateway.requests[-1]["messages"][0]["content"]
+        page.locator("#global-chat-button").click()
+
+        page.locator('[data-nav="now"]').click()
+        expect(page.locator(".module-intro h2")).to_contain_text("现在")
+        assert page.locator("#learning-list").evaluate("(el) => el.getBoundingClientRect().top < window.innerHeight")
+        assert page.locator(".product-card > p").first.evaluate("(el) => getComputedStyle(el).fontSize") == "13px"
+        expect(page.locator('[data-nav="now"] .nav-indicator')).to_have_css("opacity", "1")
+        expect(page.locator('[data-nav="future"] .nav-indicator')).to_have_css("opacity", "0")
+        page.locator("#learning-topic").fill("Python 异步编程")
+        page.locator("#learning-intention").fill("理解事件循环并完成练习")
+        with page.expect_response(lambda res: res.request.method == "POST" and res.url.endswith("/api/learning")) as created_learning:
+            page.locator("#learning-create-form button").click()
+        assert created_learning.value.status == 201
+        expect(page.locator("#chat-stage")).to_be_visible()
+        expect(page.locator(".turn-group .assistant .message-bubble").last).to_contain_text("测试回复")
+        expect(page.locator(".message-row.user .message-bubble").last).to_have_text("我想开始学习「Python 异步编程」。")
+        assert "学习伙伴" in Gateway.requests[-1]["messages"][0]["content"]
+        assert "理解事件循环并完成练习" in Gateway.requests[-1]["messages"][0]["content"]
+        expect(page.locator("#stop-button")).to_be_hidden()
+        page.locator("#global-chat-button").click()
+        expect(page.locator("#product-stage")).to_be_visible()
+
+        page.locator("#learning-list .learning-record summary").first.click()
+        page.locator("#learning-list textarea[name='notes']").fill("已理解 Promise 与 async/await")
+        with page.expect_response(lambda res: res.request.method == "PATCH" and "/api/learning/" in res.url) as saved_notes:
+            page.locator("#learning-list .learning-update-form button").first.click()
+        assert saved_notes.value.status == 200
+        expect(page.locator("#learning-list .learning-record").first).to_have_attribute("open", "")
+        expect(page.locator("#learning-list textarea[name='notes']").first).to_have_value("已理解 Promise 与 async/await")
+
+        page.evaluate("() => { window.realDateNow = Date.now; let now = Date.now(); Date.now = () => now; window.advanceTestClock = ms => { now += ms; }; }")
+        page.locator("#practice-duration").select_option("60")
+        page.locator("#practice-start").click()
+        with page.expect_response(lambda res: res.request.method == "POST" and res.url.endswith("/api/practice")) as saved_practice:
+            page.evaluate("window.advanceTestClock(60000)")
+            page.wait_for_timeout(350)
+        assert saved_practice.value.status == 201
+        page.evaluate("() => { Date.now = window.realDateNow; delete window.realDateNow; delete window.advanceTestClock; }")
+
+        page.locator('[data-nav="past"]').click()
+        expect(page.locator("#past-learning")).to_contain_text("Python 异步编程")
+        page.locator("#past-learning .history-learning summary").first.click()
+        expect(page.locator("#past-learning .history-goal-body").first).to_contain_text("理解事件循环并完成练习")
+        expect(page.locator("#past-learning .history-goal-body").first).to_contain_text("已理解 Promise 与 async/await")
+        expect(page.locator("#past-timeline")).to_contain_text("已理解 Promise 与 async/await")
+        expect(page.locator("#past-timeline")).to_contain_text("第一次原型测试成功")
+        expect(page.locator("#past-practice")).to_contain_text("呼吸觉察")
+        expect(page.locator("#past-goals")).to_contain_text("开发一款自己的游戏")
+        page.locator("#past-goals .history-goal summary").first.click()
+        expect(page.locator("#past-goals .history-goal-body").first).to_contain_text("完成一个可运行的原型")
+        expect(page.locator("#past-goals .history-goal-body").first).to_contain_text("第一次原型测试成功")
+
+        page.locator("#past-analysis-question").fill("分析我最近的学习、修炼和目标推进情况")
+        with page.expect_response(lambda res: res.request.method == "POST" and "/api/chat/stream" in res.url) as analysis:
+            page.locator("#past-analysis-form button").click()
+        assert analysis.value.status == 200
+        expect(page.locator(".turn-group .assistant .message-bubble").last).to_contain_text("测试回复")
+        expect(page.locator(".message-row.user .message-bubble").last).to_have_text("分析我最近的学习、修炼和目标推进情况")
+        assert "本轮参考资料" in Gateway.requests[-1]["messages"][0]["content"]
+        assert "已理解 Promise 与 async/await" in Gateway.requests[-1]["messages"][0]["content"]
+        expect(page.locator("#stop-button")).to_be_hidden()
+        assert not errors, errors
+        print("PASS: product spaces", flush=True)
+    finally:
+        ctx.close()
+
 def main():
     gateway = ThreadingHTTPServer(("127.0.0.1", 0), Gateway)
     thread = threading.Thread(target=gateway.serve_forever, daemon=True)
@@ -122,6 +238,31 @@ def main():
                         finally:
                             process.terminate()
                             process.wait(timeout=10)
+                with tempfile.TemporaryDirectory() as directory:
+                    with socket.socket() as sock:
+                        sock.bind(("127.0.0.1", 0))
+                        port = sock.getsockname()[1]
+                    base = f"http://127.0.0.1:{port}"
+                    env = {**os.environ, "BECOMING_LOCAL_PORT": str(port),
+                           "BECOMING_LOCAL_DB": str(Path(directory) / "agent.sqlite3"),
+                           "BECOMING_LOCAL_GROWTH_DB": str(Path(directory) / "growth.sqlite3"),
+                           "BECOMING_GATEWAY": f"http://127.0.0.1:{gateway.server_port}",
+                           "BECOMING_ENABLE_LONG_MEMORY": "0",
+                           "BECOMING_ENABLE_PERSONAL_UNDERSTANDING": "0"}
+                    process = subprocess.Popen(["node", "agent-runtime/server.mjs"], cwd=ROOT, env=env)
+                    try:
+                        for _ in range(100):
+                            try:
+                                with urllib.request.urlopen(base + "/api/status", timeout=1):
+                                    break
+                            except OSError:
+                                time.sleep(.1)
+                        else:
+                            raise RuntimeError("Node server did not start")
+                        run_product_case(browser, base)
+                    finally:
+                        process.terminate()
+                        process.wait(timeout=10)
             finally:
                 browser.close()
     finally:

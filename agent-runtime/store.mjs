@@ -16,7 +16,29 @@ export class Store {
       CREATE TABLE IF NOT EXISTS long_memories(id INTEGER PRIMARY KEY AUTOINCREMENT,key TEXT NOT NULL,category TEXT NOT NULL CHECK(category IN ('fact','experience','subjective')),quote TEXT NOT NULL,source_turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)));
       CREATE UNIQUE INDEX IF NOT EXISTS one_active_memory_per_key ON long_memories(key) WHERE active=1;
       CREATE TABLE IF NOT EXISTS blocked_memory_keys(key TEXT PRIMARY KEY);
-      CREATE TABLE IF NOT EXISTS long_memory_extraction_receipts(turn_id TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE);`);
+      CREATE TABLE IF NOT EXISTS long_memory_extraction_receipts(turn_id TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE);
+      CREATE TABLE IF NOT EXISTS learning_records(
+        id TEXT PRIMARY KEY,
+        topic TEXT NOT NULL CHECK(length(trim(topic)) BETWEEN 1 AND 160),
+        intention TEXT NOT NULL DEFAULT '' CHECK(length(intention)<=1000),
+        notes TEXT NOT NULL DEFAULT '' CHECK(length(notes)<=4000),
+        status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','paused','completed')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        completed_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS learning_records_created ON learning_records(created_at DESC);
+      CREATE TABLE IF NOT EXISTS practice_records(
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL CHECK(kind IN ('meditation','mindfulness','breathing')),
+        title TEXT NOT NULL CHECK(length(trim(title)) BETWEEN 1 AND 120),
+        duration_seconds INTEGER NOT NULL CHECK(duration_seconds BETWEEN 1 AND 3600),
+        completed_seconds INTEGER NOT NULL CHECK(completed_seconds BETWEEN 1 AND duration_seconds),
+        note TEXT NOT NULL DEFAULT '' CHECK(length(note)<=1000),
+        created_at TEXT NOT NULL,
+        completed_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS practice_records_created ON practice_records(created_at DESC);`);
     if(!this.db.prepare('PRAGMA table_info(turns)').all().some(c=>c.name==='conversation_id'))this.db.exec("ALTER TABLE turns ADD COLUMN conversation_id TEXT NOT NULL DEFAULT 'default'");
     if(!this.db.prepare('PRAGMA table_info(turns)').all().some(c=>c.name==='assistant_blocks'))this.db.exec("ALTER TABLE turns ADD COLUMN assistant_blocks TEXT NOT NULL DEFAULT '[]'");
     if(!this.db.prepare('PRAGMA table_info(background_jobs)').all().some(c=>c.name==='priority'))this.db.exec('ALTER TABLE background_jobs ADD COLUMN priority INTEGER NOT NULL DEFAULT 0');
@@ -110,5 +132,48 @@ export class Store {
     this.db.prepare("UPDATE background_jobs SET status=CASE WHEN ? IS NULL THEN 'done' WHEN attempts>=3 THEN 'failed' ELSE 'pending' END,error=? WHERE id=? AND status='running'").run(error,error,id);
   }
   jobCounts(){return Object.fromEntries(this.db.prepare('SELECT status,COUNT(*) AS count FROM background_jobs GROUP BY status').all().map(r=>[r.status,r.count]));}
+
+  createLearningRecord(input){
+    if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(key=>!['topic','intention'].includes(key)))throw Error('Invalid learning record');
+    const topic=typeof input.topic==='string'?input.topic.trim():'';
+    const intention=typeof input.intention==='string'?input.intention.trim():'';
+    if(!topic||topic.length>160||intention.length>1000)throw Error('Invalid learning topic or intention');
+    const time=new Date().toISOString(),record={id:randomUUID(),topic,intention,notes:'',status:'active',created_at:time,updated_at:time,completed_at:null};
+    this.db.prepare('INSERT INTO learning_records(id,topic,intention,notes,status,created_at,updated_at,completed_at) VALUES(?,?,?,?,?,?,?,?)').run(record.id,record.topic,record.intention,record.notes,record.status,record.created_at,record.updated_at,record.completed_at);
+    return record;
+  }
+  learningRecords(limit=100){
+    if(!Number.isInteger(limit)||limit<1||limit>200)throw Error('Invalid learning record limit');
+    return this.db.prepare('SELECT * FROM learning_records ORDER BY created_at DESC,id DESC LIMIT ?').all(limit).map(row=>({...row}));
+  }
+  updateLearningRecord(id,input){
+    if(typeof id!=='string'||!id||!input||typeof input!=='object'||Array.isArray(input))throw Error('Invalid learning record update');
+    const before=this.db.prepare('SELECT * FROM learning_records WHERE id=?').get(id);
+    if(!before)throw Error('Learning record not found');
+    if(Object.keys(input).some(key=>!['notes','status'].includes(key)))throw Error('Unexpected learning record field');
+    const notes=Object.hasOwn(input,'notes')?input.notes:before.notes;
+    const status=Object.hasOwn(input,'status')?input.status:before.status;
+    if(typeof notes!=='string'||notes.length>4000||!['active','paused','completed'].includes(status))throw Error('Invalid learning record update');
+    const time=new Date().toISOString(),completedAt=status==='completed'?(before.completed_at||time):null;
+    this.db.prepare('UPDATE learning_records SET notes=?,status=?,updated_at=?,completed_at=? WHERE id=?').run(notes,status,time,completedAt,id);
+    return {...this.db.prepare('SELECT * FROM learning_records WHERE id=?').get(id)};
+  }
+  deleteLearningRecord(id){
+    if(typeof id!=='string'||!id)throw Error('Invalid learning record ID');
+    return this.db.prepare('DELETE FROM learning_records WHERE id=?').run(id).changes>0;
+  }
+  createPracticeRecord(input){
+    if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(key=>!['kind','title','duration_seconds','completed_seconds','note'].includes(key)))throw Error('Invalid practice record');
+    const kind=input.kind??'meditation',title=typeof input.title==='string'?input.title.trim():'';
+    const duration=input.duration_seconds,completed=input.completed_seconds,note=input.note??'';
+    if(!['meditation','mindfulness','breathing'].includes(kind)||!title||title.length>120||!Number.isSafeInteger(duration)||duration<1||duration>3600||!Number.isSafeInteger(completed)||completed<1||completed>duration||typeof note!=='string'||note.length>1000)throw Error('Invalid practice record');
+    const time=new Date().toISOString(),record={id:randomUUID(),kind,title,duration_seconds:duration,completed_seconds:completed,note,created_at:time,completed_at:time};
+    this.db.prepare('INSERT INTO practice_records(id,kind,title,duration_seconds,completed_seconds,note,created_at,completed_at) VALUES(?,?,?,?,?,?,?,?)').run(record.id,record.kind,record.title,record.duration_seconds,record.completed_seconds,record.note,record.created_at,record.completed_at);
+    return record;
+  }
+  practiceRecords(limit=100){
+    if(!Number.isInteger(limit)||limit<1||limit>200)throw Error('Invalid practice record limit');
+    return this.db.prepare('SELECT * FROM practice_records ORDER BY created_at DESC,id DESC LIMIT ?').all(limit).map(row=>({...row}));
+  }
   close(){this.db.close();}
 }

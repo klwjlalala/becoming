@@ -30,7 +30,7 @@ const capabilities=registerDefaultCapabilities({registry:new CapabilityRegistry(
 const agent=new Agent(store,gateway,{memory,understanding,growth,capabilities});
 const worker=new BackgroundWorker(store,{'long_memory.extract':id=>{if(!memory)throw Error('Memory disabled');return memory.extract(id);},'personal_understanding.process':id=>{if(!understanding)throw Error('Understanding disabled');return understanding.processTurn(id);}});
 setInterval(()=>{worker.tick().catch(()=>console.error('Background worker tick failed'));},1000).unref();
-const assets=new Map([['/',['text/html; charset=utf-8','index.html']],['/app.js',['text/javascript; charset=utf-8','app.js']],['/style.css',['text/css; charset=utf-8','style.css']]]);
+const assets=new Map([['/',['text/html; charset=utf-8','index.html']],['/app.js',['text/javascript; charset=utf-8','app.js']],['/product.js',['text/javascript; charset=utf-8','product.js']],['/style.css',['text/css; charset=utf-8','style.css']]]);
 function json(res,status,body){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(body));}
 function event(res,name,data){if(!res.destroyed&&!res.writableEnded)res.write('event: '+name+'\ndata: '+JSON.stringify(data)+'\n\n');}
 async function body(req){
@@ -80,21 +80,105 @@ createServer(async(req,res)=>{
     const turn=store.requestTurn(id);return json(res,200,{turn:turn?.conversation_id===conversationId?turn:null});
   }
   if(req.method==='GET'&&p==='/api/status'){const instruction=store.getInstructions(conversationId);return json(res,200,{jobs:store.jobCounts(),memoryEnabled:!!memory,conversationId,sessionInstruction:instruction?{active:true,version:instruction.version,characters:Array.from(instruction.content).length}: {active:false}});}
+
+  const validProductMutation=()=>req.headers.origin==='http://'+host&&(req.method==='DELETE'||req.headers['content-type']?.startsWith('application/json'));
+  if(req.method==='GET'&&p==='/api/goals'){
+    try{return json(res,200,{goals:growth.store.read('list_goals',{offset:0}).items});}
+    catch{return json(res,500,{error:'Unable to load goals'});}
+  }
+  const goalMatch=p.match(/^\/api\/goals\/(\d+)$/);
+  if(req.method==='GET'&&goalMatch){
+    try{const page=growth.store.read('get_goal',{goal_id:Number(goalMatch[1]),offset:0});return json(res,200,{goal:page.goal,items:page.items,next_offset:page.next_offset});}
+    catch{return json(res,404,{error:'Goal not found'});}
+  }
+  if(req.method==='POST'&&p==='/api/goals'){
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    try{const input=await body(req),result=growth.store.apply(growth.store.prepare('create_goal',{text:input.text}));return json(res,201,{goal:result.record});}
+    catch{return json(res,400,{error:'Unable to create goal'});}
+  }
+  const goalChildMatch=p.match(/^\/api\/goals\/(\d+)\/(actions|reflections)$/);
+  if(req.method==='POST'&&goalChildMatch){
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    try{
+      const input=await body(req),tool=goalChildMatch[2]==='actions'?'create_action':'record_reflection';
+      const result=growth.store.apply(growth.store.prepare(tool,{goal_id:Number(goalChildMatch[1]),text:input.text}));
+      return json(res,201,{record:result.record});
+    }catch{return json(res,400,{error:'Unable to add goal record'});}
+  }
+  const goalItemMatch=p.match(/^\/api\/goals\/items\/(\d+)$/);
+  if(req.method==='PATCH'&&goalItemMatch){
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    try{
+      const input=await body(req),args={id:Number(goalItemMatch[1])};
+      if(Object.hasOwn(input,'text'))args.text=input.text;
+      if(Object.hasOwn(input,'status'))args.status=input.status;
+      const result=growth.store.apply(growth.store.prepare('update_item',args));
+      return json(res,200,{record:result.record});
+    }catch{return json(res,400,{error:'Unable to update goal record'});}
+  }
+  if(req.method==='DELETE'&&goalItemMatch){
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    try{const result=growth.store.apply(growth.store.prepare('delete_item',{id:Number(goalItemMatch[1])}));return json(res,200,result);}
+    catch{return json(res,404,{error:'Goal record not found'});}
+  }
+  if(req.method==='GET'&&p==='/api/learning'){
+    try{return json(res,200,{records:store.learningRecords(100)});}
+    catch{return json(res,500,{error:'Unable to load learning records'});}
+  }
+  if(req.method==='POST'&&p==='/api/learning'){
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    try{return json(res,201,{record:store.createLearningRecord(await body(req))});}
+    catch{return json(res,400,{error:'Unable to create learning record'});}
+  }
+  const learningMatch=p.match(/^\/api\/learning\/([0-9a-f-]{36})$/i);
+  if(req.method==='PATCH'&&learningMatch){
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    try{return json(res,200,{record:store.updateLearningRecord(learningMatch[1],await body(req))});}
+    catch{return json(res,400,{error:'Unable to update learning record'});}
+  }
+  if(req.method==='DELETE'&&learningMatch){
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    try{return store.deleteLearningRecord(learningMatch[1])?json(res,200,{deleted:true}):json(res,404,{error:'Learning record not found'});}
+    catch{return json(res,400,{error:'Unable to delete learning record'});}
+  }
+  if(req.method==='GET'&&p==='/api/practice'){
+    try{return json(res,200,{records:store.practiceRecords(100)});}
+    catch{return json(res,500,{error:'Unable to load practice records'});}
+  }
+  if(req.method==='POST'&&p==='/api/practice'){
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    try{return json(res,201,{record:store.createPracticeRecord(await body(req))});}
+    catch{return json(res,400,{error:'Unable to save practice record'});}
+  }
+  if(req.method==='GET'&&p==='/api/past'){
+    try{
+      const goals=growth.store.read('list_goals',{offset:0}).items.map(goal=>({...goal,entries:growth.store.read('get_goal',{goal_id:goal.id,offset:0}).items}));
+      return json(res,200,{learning_records:store.learningRecords(100),practice_records:store.practiceRecords(100),goals,meaning_explorations:store.meaningExplorations()});
+    }catch{return json(res,500,{error:'Unable to load personal history'});}
+  }
   if(req.method==='GET'&&p==='/api/memories')return json(res,200,{memories:memory?.list()||[]});
   if(req.method==='GET'&&p==='/api/understanding')return json(res,200,{claims:understanding?.list()||[]});
   if(req.method==='GET'&&p==='/api/jobs')return json(res,200,{jobs:store.jobs()});
   if(req.method==='POST'&&p==='/api/chat/stream'){
     if(req.headers.origin!=='http://'+host||!req.headers['content-type']?.startsWith('application/json'))return json(res,403,{error:'Invalid request origin'});
-    let input,requestId;
-    try{const b=await body(req);input=b.text;requestId=b.request_id;if(typeof input!=='string'||!input.trim()||input.length>16000||typeof requestId!=='string'||!/^[0-9a-f-]{36}$/i.test(requestId))throw Error();}
-    catch{return json(res,400,{error:'Invalid input'});}
+    let input,requestId,context=null;
+    try{
+      const b=await body(req);input=b.text;requestId=b.request_id;context=b.context??null;
+      if(typeof input!=='string'||!input.trim()||input.length>16000||typeof requestId!=='string'||!/^[0-9a-f-]{36}$/i.test(requestId))throw Error();
+      if(context!==null){
+        if(typeof context!=='object'||Array.isArray(context)||Object.keys(context).some(key=>!['instruction','data'].includes(key)))throw Error();
+        if(context.instruction!==undefined&&(typeof context.instruction!=='string'||context.instruction.length>6000))throw Error();
+        if(context.data!==undefined&&(!context.data||typeof context.data!=='object'))throw Error();
+        if(Buffer.byteLength(JSON.stringify(context))>40000)throw Error();
+      }
+    }catch{return json(res,400,{error:'Invalid input'});}
     const controller=new AbortController();
     res.on('close',()=>{if(!res.writableEnded)controller.abort();});
     req.on('aborted',()=>controller.abort());
     res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-cache, no-transform','Connection':'keep-alive','X-Accel-Buffering':'no'});
     res.flushHeaders?.();
     try{
-      const turn=await agent.replyStream(input,conversationId,{signal:controller.signal,requestId,onToken:token=>event(res,'token',{text:token})});
+      const turn=await agent.replyStream(input,conversationId,{signal:controller.signal,requestId,context,onToken:token=>event(res,'token',{text:token})});
       if(!controller.signal.aborted)event(res,'done',{turn});
     }catch(error){
       if(!controller.signal.aborted)event(res,'error',{message:error?.name==='AbortError'?'回复已停止':'暂时无法获取回复，请检查模型服务后重试'});
