@@ -445,3 +445,6 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px soli
 .history-moment p{margin:5px 0 0;color:var(--muted);font-size:12px;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}
 .history-learning .history-goal-body{grid-template-columns:repeat(2,minmax(0,1fr))}
 @media(max-width:640px){.history-learning .history-goal-body{grid-template-columns:1fr}}
+
+.status-pill{font-size:12px}
+.reflection-row small,.history-row>small,.history-goal-count,.history-goal summary small,.history-goal-body b,.history-goal-body p small,.stat-card small,.history-moment-meta span,.history-moment-meta time,.practice-hint{font-size:12px}
