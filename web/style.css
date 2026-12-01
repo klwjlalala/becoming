@@ -448,3 +448,6 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px soli
 
 .status-pill{font-size:12px}
 .reflection-row small,.history-row>small,.history-goal-count,.history-goal summary small,.history-goal-body b,.history-goal-body p small,.stat-card small,.history-moment-meta span,.history-moment-meta time,.practice-hint{font-size:12px}
+
+.goal-arrow .line-icon,.back-link .line-icon,.record-chevron .line-icon{display:block;width:16px;height:16px}
+.back-link{display:inline-flex;align-items:center;gap:6px}
