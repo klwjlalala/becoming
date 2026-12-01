@@ -237,7 +237,7 @@ async function finishPractice(save){
   if($('breath-orb'))$('breath-orb').classList.remove('inhale','exhale');
   if($('breath-phase'))$('breath-phase').textContent=save&&completed?'练习完成':'准备好后开始';
   if($('practice-clock'))$('practice-clock').textContent=clock(Number($('practice-duration')?.value||180));
-  if($('practice-hint'))$('practice-hint').textContent='不需要达到某种状态，只需温和地留意呼吸。';
+  if($('practice-hint'))$('practice-hint').textContent='跟随呼吸的节奏即可。';
   if(save&&completed){
     try{await api('/api/practice',{method:'POST',body:json({kind:'meditation',title:'呼吸觉察',duration_seconds:practice.duration,completed_seconds:completed})});toast('练习已记录');}
     catch(error){toast('练习已结束，但记录未能保存：'+error.message);}
