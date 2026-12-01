@@ -125,16 +125,18 @@ def run_product_case(browser, base):
         assert created_learning.value.status == 201
         expect(page.locator("#chat-stage")).to_be_visible()
         expect(page.locator(".turn-group .assistant .message-bubble").last).to_contain_text("测试回复")
+        expect(page.locator("#stop-button")).to_be_hidden()
         page.locator("#global-chat-button").click()
         expect(page.locator("#product-stage")).to_be_visible()
 
-        page.evaluate("() => { let now = Date.now(); Date.now = () => now; window.advanceTestClock = ms => { now += ms; }; }")
+        page.evaluate("() => { window.realDateNow = Date.now; let now = Date.now(); Date.now = () => now; window.advanceTestClock = ms => { now += ms; }; }")
         page.locator("#practice-duration").select_option("60")
         page.locator("#practice-start").click()
         with page.expect_response(lambda res: res.request.method == "POST" and res.url.endswith("/api/practice")) as saved_practice:
             page.evaluate("window.advanceTestClock(60000)")
             page.wait_for_timeout(350)
         assert saved_practice.value.status == 201
+        page.evaluate("() => { Date.now = window.realDateNow; delete window.realDateNow; delete window.advanceTestClock; }")
 
         page.locator('[data-nav="past"]').click()
         expect(page.locator("#past-learning")).to_contain_text("Python 异步编程")
@@ -146,6 +148,7 @@ def run_product_case(browser, base):
             page.locator("#past-analysis-form button").click()
         assert analysis.value.status == 200
         expect(page.locator(".turn-group .assistant .message-bubble").last).to_contain_text("测试回复")
+        expect(page.locator("#stop-button")).to_be_hidden()
         assert not errors, errors
         print("PASS: product spaces", flush=True)
     finally:
