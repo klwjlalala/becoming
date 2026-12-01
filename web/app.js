@@ -243,7 +243,7 @@ function createMessage(role,text,turnId=null,createdAt=null,contentBlocks=[]){
   else avatar.textContent='你';
   const body=document.createElement('div');body.className='message-body';
   const meta=document.createElement('div');meta.className='message-meta';
-  const name=document.createElement('span');name.className='message-name';name.textContent=role==='assistant'?'AI 好友':'你';
+  const name=document.createElement('span');name.className='message-name';name.textContent=role==='assistant'?'回应':'你';
   const time=document.createElement('time');time.className='message-time';time.textContent=formatTime(createdAt);
   meta.append(name,time);
   const bubble=document.createElement('div');bubble.className='message-bubble';bubble.dataset.copyText=text||'';
@@ -564,7 +564,7 @@ if(explorationId){
   welcomeNode.querySelector('.welcome-description').textContent='从日常生活出发，慢慢认识自己。你可以随时暂停，返回聊聊。';
   welcomeNode.querySelector('.starter-prompts').hidden=true;
   $('demo-open').hidden=true;
-  $('meaning-skip').textContent='返回 AI 好友';
+  $('meaning-skip').textContent='返回聊聊';
 }else if(localStorage.getItem('becoming-meaning-intro-skipped')==='1')$('meaning-intro').hidden=true;
 
 $('chat-form').addEventListener('submit',event=>{event.preventDefault();sendMessage();});
