@@ -97,3 +97,23 @@ test('source boundaries and credentials are rejected; failed jobs retry finitely
  assert.equal(store.jobs(t.id)[0].status,'failed');assert.equal(store.jobs(t.id)[0].attempts,3);assert.equal(await worker.tick(),false);
  store.close();
 });
+
+
+test('per-turn product context stays hidden from the transcript and expires after the turn',async()=>{
+ const store=new Store(':memory:'),calls=[];
+ const agent=new Agent(store,{complete:async messages=>{calls.push(messages);return '我看到了相关资料。';}});
+ const visible='帮我回顾最近的学习情况。';
+ const hidden='这是一段只供本轮参考的学习笔记，不应出现在聊天记录里。';
+ await agent.reply(visible,'default',{context:{instruction:'结合参考资料回答，并区分事实与推测。',data:{topic:'Python 异步编程',notes:hidden}}});
+ assert.equal(store.history()[0].user,visible);
+ assert.ok(calls[0][0].content.includes('本轮辅助说明'));
+ assert.ok(calls[0][0].content.includes('本轮参考资料'));
+ assert.ok(calls[0][0].content.includes(hidden));
+ assert.equal(calls[0].at(-1).content,visible);
+ await agent.reply('接着说说你的发现。');
+ assert.ok(!calls[1][0].content.includes(hidden));
+ assert.ok(!calls[1].some(message=>message.content.includes(hidden)));
+ assert.equal(store.history()[0].user,visible);
+ assert.throws(()=>agent.reply('invalid context','default',{context:{unexpected:'not allowed'}}));
+ store.close();
+});
