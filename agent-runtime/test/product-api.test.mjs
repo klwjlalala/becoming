@@ -109,6 +109,11 @@ test('three-space product APIs persist goals, learning, practice and past record
 
     const denied=await fetch(base+'/api/goals',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text:'cross-origin'})});
     assert.equal(denied.status,403);
+
+    result=await jsonRequest(base,'/api/chat/stream','POST',{text:'帮我回顾最近的学习情况',request_id:'3bcb56b1-57f8-4f58-9c55-0123456789ab',context:{unexpected:'not allowed'}});
+    assert.equal(result.response.status,400);
+    result=await jsonRequest(base,'/api/chat/stream','POST',{text:'帮我回顾最近的学习情况',request_id:'4bcb56b1-57f8-4f58-9c55-0123456789ab',context:{instruction:'参考用户的记录',data:{notes:'测试资料'}}});
+    assert.equal(result.response.status,200);
   }finally{
     child.kill('SIGTERM');
     await delay(100);
