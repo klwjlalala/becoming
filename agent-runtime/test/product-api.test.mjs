@@ -8,6 +8,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
+import {Store} from '../store.mjs';
 
 async function freePort(){
   const server=createNetServer();
@@ -110,4 +111,24 @@ test('three-space product APIs persist goals, learning, practice and past record
     await new Promise(resolve=>gateway.close(resolve));
     rmSync(dir,{recursive:true,force:true});
   }
+});
+
+
+test('learning and practice history survive SQLite reopen and reject unexpected fields',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'becoming-product-store-'));
+  const path=join(dir,'agent.sqlite3');
+  try{
+    const first=new Store(path);
+    const learning=first.createLearningRecord({topic:'认知心理学',intention:'理解注意力'});
+    const practice=first.createPracticeRecord({kind:'meditation',title:'呼吸觉察',duration_seconds:60,completed_seconds:45});
+    assert.throws(()=>first.createLearningRecord({topic:'不应保存',unexpected:true}));
+    assert.throws(()=>first.createPracticeRecord({kind:'meditation',title:'无效',duration_seconds:60,completed_seconds:30,unexpected:true}));
+    first.close();
+    const reopened=new Store(path);
+    assert.equal(reopened.learningRecords()[0].id,learning.id);
+    assert.equal(reopened.learningRecords()[0].topic,'认知心理学');
+    assert.equal(reopened.practiceRecords()[0].id,practice.id);
+    assert.equal(reopened.practiceRecords()[0].completed_seconds,45);
+    reopened.close();
+  }finally{rmSync(dir,{recursive:true,force:true});}
 });
