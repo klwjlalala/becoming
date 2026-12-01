@@ -286,4 +286,14 @@ if(params.has('exploration')){
   state.section=params.get('section')||localStorage.getItem('becoming-section')||'future';
   document.querySelectorAll('[data-nav]').forEach(button=>button.classList.toggle('active',button.dataset.nav===state.section));
   openChat();
-}else showSection(params.get('section')||localStorage.getItem('becoming-section')||'future');
+}else{
+  const requested=params.get('section'),saved=localStorage.getItem('becoming-section');
+  if(requested||saved)showSection(requested||saved);
+  else{
+    state.section='future';
+    localStorage.setItem('becoming-section','future');
+    document.querySelectorAll('[data-nav]').forEach(button=>button.classList.toggle('active',button.dataset.nav==='future'));
+    openChat();
+    document.querySelector('.heading-line h1').textContent='AI 好友';
+  }
+}
