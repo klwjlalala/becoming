@@ -263,7 +263,7 @@ function createMessage(role,text,turnId=null,createdAt=null,contentBlocks=[]){
 function renderGrowthCard(pending){
   const preview=pending?.preview;if(!preview)return null;
   const card=document.createElement('section');card.className='inline-card confirmation-card';
-  const icon=document.createElement('div');icon.className='inline-card-icon';icon.textContent='↗';
+  const icon=document.createElement('div');icon.className='inline-card-icon';icon.innerHTML='<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
   const content=document.createElement('div');content.className='inline-card-content';
   const title=document.createElement('strong');title.textContent='有一项变更需要你确认';
   const description=document.createElement('p'),args=preview.args||{};
@@ -454,7 +454,7 @@ function showDemo(){
     history.append(group);
   }
   const insight=document.createElement('section');insight.className='inline-card insight-card';
-  const icon=document.createElement('div');icon.className='inline-card-icon insight-icon';icon.textContent='✧';
+  const icon=document.createElement('div');icon.className='inline-card-icon insight-icon';icon.innerHTML='<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 3.5C11 3 5 6.5 5 13a6 6 0 0 0 6 6c6.5 0 10-6 9.5-15.5Z"/><path d="M3 21c3-5 7-8 13-11"/></svg>';
   const content=document.createElement('div');content.className='inline-card-content';
   const title=document.createElement('strong');title.textContent='一个关于你的观察';
   const copy=document.createElement('p');copy.textContent='你可能更容易在方向清晰、一次只关注一件事的时候开始行动。这是一个暂时的观察，不是对你的定论。';
@@ -465,7 +465,7 @@ function showDemo(){
   insight.append(icon,content,actions);history.append(insight);
 
   const tasks=document.createElement('section');tasks.className='inline-card task-card';
-  const taskIcon=document.createElement('div');taskIcon.className='inline-card-icon';taskIcon.textContent='☷';
+  const taskIcon=document.createElement('div');taskIcon.className='inline-card-icon';taskIcon.innerHTML='<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3 6 1 1 2-2m-3 7 1 1 2-2m-3 7 1 1 2-2"/></svg>';
   const taskContent=document.createElement('div');taskContent.className='inline-card-content';
   const taskTitle=document.createElement('strong');taskTitle.textContent='你今天的任务（示例）';
   const list=document.createElement('div');list.className='demo-task-list';
