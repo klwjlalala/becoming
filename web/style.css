@@ -667,3 +667,12 @@ html,body,.app-shell{background:var(--ground)}
 }
 @media(max-width:400px){.app-header{gap:5px;padding:0 9px}.app-header .brand-copy strong{font-size:11px}.app-header .primary-nav{gap:7px}.header-actions{gap:1px}.header-icon-button{width:26px}}
 @media(prefers-reduced-motion:reduce){.chat-stage{animation:none}.goal-arrow,.row-arrow{transition:none}}
+
+.practice-modes{display:flex;justify-content:center;gap:22px;flex-wrap:wrap}
+.practice-modes button{border:0;border-bottom:1px solid transparent;background:transparent;color:var(--muted);padding:8px 0;font-size:14px;cursor:pointer}
+.practice-modes button[aria-pressed="true"]{color:var(--accent-strong);border-bottom-color:var(--accent)}
+.practice-modes button:disabled{cursor:default}
+.practice-focus .practice-actions{flex-wrap:wrap;justify-content:center}
+.workbench .inline-form input,.workbench .stack-form textarea{background:transparent;border:0;border-bottom:1px solid var(--line);border-radius:0;color:var(--ink);font-size:14px}
+.workbench .empty-inline{border:0;background:none;color:var(--muted)}
+@media (hover:none){.goal-arrow,.row-arrow{opacity:.6}}
