@@ -109,7 +109,10 @@ def run_product_case(browser, base):
         page.locator('[data-action="first-run-dismiss"]').click()
         expect(page.locator(".first-run-intro")).to_have_count(0)
         page.locator('[data-nav="future"]').click()
-        expect(page.locator(".module-intro h2")).to_contain_text("你想把人生带向哪里？")
+        expect(page.locator(".porch h1")).to_have_text("未来")
+        expect(page.locator(".topbar")).to_have_count(0)
+        expect(page.locator("#goal-create-form")).to_be_hidden()
+        page.locator('[data-action="new-goal"]').click()
         expect(page.locator(".eyebrow,.welcome-kicker,.module-kicker,.section-kicker,.card-eyebrow")).to_have_count(0)
         expect(page.locator('[data-nav="future"]')).to_have_attribute("aria-current", "page")
         expect(page.locator('[data-nav="now"]')).not_to_have_attribute("aria-current", "page")
@@ -141,59 +144,65 @@ def run_product_case(browser, base):
         expect(page.locator(".turn-group .assistant .message-bubble").last).to_contain_text("测试回复")
         expect(page.locator(".message-row.user .message-bubble").last).to_contain_text("我想和你聊聊这个目标：开发一款自己的游戏")
         assert "开发一款自己的游戏" in Gateway.requests[-1]["messages"][0]["content"]
-        page.locator("#global-chat-button").click()
+        expect(page.locator(".primary-nav")).to_be_hidden()
+        expect(page.locator("#chat-context-label")).to_have_text("开发一款自己的游戏")
+        page.locator("#chat-return").click()
+        expect(page.locator(".goal-detail-header h2")).to_have_text("开发一款自己的游戏")
 
         page.locator('[data-nav="now"]').click()
-        expect(page.locator(".module-intro h2")).to_contain_text("此刻，你想投入什么？")
+        expect(page.locator(".porch h1")).to_have_text("现在")
         assert page.locator("#learning-list").evaluate("(el) => el.getBoundingClientRect().top < window.innerHeight")
-        assert page.locator(".product-card > p").first.evaluate("(el) => getComputedStyle(el).fontSize") == "13px"
         expect(page.locator('[data-nav="now"]')).to_have_attribute("aria-current", "page")
         expect(page.locator('[data-nav="future"]')).not_to_have_attribute("aria-current", "page")
+        expect(page.locator("#learning-create-form")).to_be_hidden()
+        page.locator('[data-action="new-learning"]').click()
         page.locator("#learning-topic").fill("Python 异步编程")
-        page.locator("#learning-intention").fill("理解事件循环并完成练习")
+        before_calls = len(Gateway.requests)
         with page.expect_response(lambda res: res.request.method == "POST" and res.url.endswith("/api/learning")) as created_learning:
             page.locator("#learning-create-form button").click()
         assert created_learning.value.status == 201
+        expect(page.locator(".learning-workbench h1")).to_have_text("Python 异步编程")
+        assert len(Gateway.requests) == before_calls
+        page.locator("input[name='intention']").fill("理解事件循环并完成练习")
+        page.locator("textarea[name='notes']").fill("已理解 Promise 与 async/await")
+        expect(page.locator("#learning-save-state")).to_have_text("已保存")
+        with page.expect_response(lambda res: res.request.method == "POST" and "/api/chat/stream" in res.url) as learning_chat:
+            page.locator('[data-action="continue-learning"]').click()
+        assert learning_chat.value.status == 200
         expect(page.locator("#chat-stage")).to_be_visible()
         expect(page.locator(".turn-group .assistant .message-bubble").last).to_contain_text("测试回复")
-        expect(page.locator(".message-row.user .message-bubble").last).to_have_text("我想开始学习「Python 异步编程」。")
-        assert "学习伙伴" in Gateway.requests[-1]["messages"][0]["content"]
+        expect(page.locator(".message-row.user .message-bubble").last).to_have_text("我们继续学习「Python 异步编程」。")
         assert "理解事件循环并完成练习" in Gateway.requests[-1]["messages"][0]["content"]
+        assert "已理解 Promise 与 async/await" in Gateway.requests[-1]["messages"][0]["content"]
         expect(page.locator("#stop-button")).to_be_hidden()
-        page.locator("#global-chat-button").click()
-        expect(page.locator("#product-stage")).to_be_visible()
-
-        page.locator("#learning-list .learning-record summary").first.click()
-        page.locator("#learning-list textarea[name='notes']").fill("已理解 Promise 与 async/await")
-        with page.expect_response(lambda res: res.request.method == "PATCH" and "/api/learning/" in res.url) as saved_notes:
-            page.locator("#learning-list .learning-update-form button").first.click()
-        assert saved_notes.value.status == 200
-        expect(page.locator("#learning-list .learning-record").first).to_have_attribute("open", "")
-        expect(page.locator("#learning-list textarea[name='notes']").first).to_have_value("已理解 Promise 与 async/await")
+        page.locator("#chat-return").click()
+        expect(page.locator("textarea[name='notes']")).to_have_value("已理解 Promise 与 async/await")
+        page.locator('[data-action="learning-back"]').click()
+        expect(page.locator("#learning-list")).to_contain_text("Python 异步编程")
 
         page.evaluate("() => { window.realDateNow = Date.now; let now = Date.now(); Date.now = () => now; window.advanceTestClock = ms => { now += ms; }; }")
         page.locator("#practice-duration").select_option("60")
         page.locator("#practice-start").click()
+        page.evaluate("window.advanceTestClock(60000)")
+        expect(page.locator("#practice-save")).to_be_visible()
         with page.expect_response(lambda res: res.request.method == "POST" and res.url.endswith("/api/practice")) as saved_practice:
-            page.evaluate("window.advanceTestClock(60000)")
-            page.wait_for_timeout(350)
+            page.locator("#practice-save").click()
         assert saved_practice.value.status == 201
         page.evaluate("() => { Date.now = window.realDateNow; delete window.realDateNow; delete window.advanceTestClock; }")
 
         page.locator('[data-nav="past"]').click()
         expect(page.locator("#history-stats")).to_have_count(0)
-        expect(page.locator(".module-intro h2")).to_contain_text("一路走来的记录")
-        expect(page.locator("#past-learning")).to_contain_text("Python 异步编程")
-        page.locator("#past-learning .history-learning summary").first.click()
-        expect(page.locator("#past-learning .history-goal-body").first).to_contain_text("理解事件循环并完成练习")
-        expect(page.locator("#past-learning .history-goal-body").first).to_contain_text("已理解 Promise 与 async/await")
+        expect(page.locator(".porch h1")).to_have_text("过去")
+        expect(page.locator("#past-timeline")).to_contain_text("Python 异步编程")
+        expect(page.locator("#past-timeline")).to_contain_text("理解事件循环并完成练习")
         expect(page.locator("#past-timeline")).to_contain_text("已理解 Promise 与 async/await")
         expect(page.locator("#past-timeline")).to_contain_text("第一次原型测试成功")
-        expect(page.locator("#past-practice")).to_contain_text("呼吸觉察")
-        expect(page.locator("#past-goals")).to_contain_text("开发一款自己的游戏")
-        page.locator("#past-goals .history-goal summary").first.click()
-        expect(page.locator("#past-goals .history-goal-body").first).to_contain_text("完成一个可运行的原型")
-        expect(page.locator("#past-goals .history-goal-body").first).to_contain_text("第一次原型测试成功")
+        expect(page.locator("#past-timeline")).to_contain_text("呼吸觉察")
+        expect(page.locator("#past-timeline")).to_contain_text("完成一个可运行的原型")
+        expect(page.locator("details")).to_have_count(0)
+        page.locator('[data-filter="学习"]').click()
+        expect(page.locator("#past-timeline")).not_to_contain_text("呼吸觉察")
+        page.locator('[data-filter="全部"]').click()
 
         page.locator("#past-analysis-question").fill("分析我最近的学习、修炼和目标推进情况")
         with page.expect_response(lambda res: res.request.method == "POST" and "/api/chat/stream" in res.url) as analysis:
@@ -204,6 +213,15 @@ def run_product_case(browser, base):
         assert "本轮参考资料" in Gateway.requests[-1]["messages"][0]["content"]
         assert "已理解 Promise 与 async/await" in Gateway.requests[-1]["messages"][0]["content"]
         expect(page.locator("#stop-button")).to_be_hidden()
+        page.locator("#chat-return").click()
+        expect(page.locator("#past-analysis-question")).to_have_value("分析我最近的学习、修炼和目标推进情况")
+        page.set_viewport_size({"width": 390, "height": 844})
+        expect(page.locator(".brand")).to_be_visible()
+        assert page.locator(".app-header").evaluate("(el) => el.scrollWidth <= el.clientWidth + 1")
+        page.locator("#quiet-message").click()
+        expect(page.locator("#chat-stage")).to_be_visible()
+        page.locator("#chat-return").click()
+        expect(page.locator(".porch h1")).to_have_text("过去")
         assert not errors, errors
         print("PASS: product spaces", flush=True)
     finally:
