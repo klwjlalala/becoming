@@ -150,12 +150,13 @@ export class Store {
     if(typeof id!=='string'||!id||!input||typeof input!=='object'||Array.isArray(input))throw Error('Invalid learning record update');
     const before=this.db.prepare('SELECT * FROM learning_records WHERE id=?').get(id);
     if(!before)throw Error('Learning record not found');
-    if(Object.keys(input).some(key=>!['notes','status'].includes(key)))throw Error('Unexpected learning record field');
+    if(Object.keys(input).some(key=>!['notes','status','intention'].includes(key)))throw Error('Unexpected learning record field');
     const notes=Object.hasOwn(input,'notes')?input.notes:before.notes;
     const status=Object.hasOwn(input,'status')?input.status:before.status;
-    if(typeof notes!=='string'||notes.length>4000||!['active','paused','completed'].includes(status))throw Error('Invalid learning record update');
+    const intention=Object.hasOwn(input,'intention')?input.intention:before.intention;
+    if(typeof intention!=='string'||intention.length>1000||typeof notes!=='string'||notes.length>4000||!['active','paused','completed'].includes(status))throw Error('Invalid learning record update');
     const time=new Date().toISOString(),completedAt=status==='completed'?(before.completed_at||time):null;
-    this.db.prepare('UPDATE learning_records SET notes=?,status=?,updated_at=?,completed_at=? WHERE id=?').run(notes,status,time,completedAt,id);
+    this.db.prepare('UPDATE learning_records SET notes=?,status=?,intention=?,updated_at=?,completed_at=? WHERE id=?').run(notes,status,intention,time,completedAt,id);
     return {...this.db.prepare('SELECT * FROM learning_records WHERE id=?').get(id)};
   }
   deleteLearningRecord(id){

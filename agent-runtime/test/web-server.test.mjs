@@ -50,7 +50,10 @@ test('Web shell serves one long conversation with streamed chat and idempotent r
     assert.equal(ready,true,'local Node server did not become ready');
     const page=await fetch(base+'/');
     assert.equal(page.status,200);
-    assert.match(await page.text(),/AI 好友/);
+    const html=await page.text();
+    assert.match(html,/app-header/);
+    assert.match(html,/data-nav/);
+    assert.match(html,/global-chat-button/);
     assert.match(await (await fetch(base+'/app.js')).text(),/api\/chat\/stream/);
     assert.equal((await fetch(base+'/api/history').then(r=>r.json())).turns.length,0);
     assert.equal((await fetch(base+'/api/conversations',{method:'POST',headers:{'content-type':'application/json','origin':base},body:JSON.stringify({title:'新会话'})})).status,404);

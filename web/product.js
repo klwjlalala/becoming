@@ -1,7 +1,7 @@
 const $ = id => document.getElementById(id);
 const stage = $('product-stage');
 const labels = {future:'未来',now:'现在',past:'过去'};
-const state = {section:'future',chatOpen:false,selectedGoal:null,learning:[],past:null,practice:null};
+const state = {section:'future',chatOpen:false,selectedGoal:null,learning:[],past:null,practice:null,firstRunIntro:false};
 
 function esc(value){
   return String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -61,60 +61,89 @@ function cardIcon(name,tone='green'){
   return '<span class="card-icon '+tone+'" aria-hidden="true">'+iconSvg(name)+'</span>';
 }
 
-function openChat(prompt='',send=false,context=null){
-  state.chatOpen=true;
-  $('product-stage').hidden=true;$('chat-stage').hidden=false;
-  $('global-chat-button').textContent='返回'+labels[state.section];
-  $('search-open').hidden=false;$('exploration-open').hidden=false;
-  document.querySelector('.heading-line h1').textContent=new URLSearchParams(location.search).has('exploration')?'人生意义探索':'AI 对话';
+function completeFirstRun(){
+  state.firstRunIntro=false;
+  localStorage.setItem('becoming-intro-seen','1');
+  localStorage.removeItem('becoming-intro-pending');
+}
+function setChat(active,label=''){
+  state.chatOpen=active;
+  document.documentElement.dataset.space=active?'chat':state.section;
+  stage.hidden=active;$('chat-stage').hidden=!active;
+  document.querySelector('.brand').hidden=active;
+  document.querySelector('.primary-nav').hidden=active;
+  document.querySelector('.chat-back-area').hidden=!active;
+  $('chat-return').hidden=!active;
+  $('chat-return').textContent='← 返回'+(state.selectedGoal?'目标画布':state.selectedLearning?'学习工作台':state.selfOpen?'认识自己':labels[state.section]);
+  $('exploration-back').hidden=true;
+  $('chat-context-label').textContent=label;
+  $('chat-context-label').hidden=!active;
+  $('global-chat-button').hidden=active;$('settings-button').hidden=active;
+  $('search-open').hidden=!active;$('exploration-open').hidden=!active;
+  document.querySelectorAll('[data-nav]').forEach(button=>{
+    const selected=!active&&button.dataset.nav===state.section;
+    button.classList.toggle('active',selected);
+    if(selected)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');
+  });
+}
+function openChat(prompt='',send=false,context=null,label=''){
+  completeFirstRun();
+  stage.querySelector('.first-run-intro')?.remove();
+  if(!state.chatOpen)state.returnScroll=stage.scrollTop;
+  setChat(true,label||(new URLSearchParams(location.search).has('exploration')?'人生意义探索':''));
   if(prompt&&send){
     window.dispatchEvent(new CustomEvent('becoming:send-message',{detail:{text:prompt,context}}));
   }else if(prompt){
-    $('message').value=prompt;
-    $('message').dispatchEvent(new Event('input',{bubbles:true}));
-    $('message').focus();
-  }else $('message').focus();
+    $('message').value=prompt;$('message').dispatchEvent(new Event('input',{bubbles:true}));
+  }
+  $('message').focus();
+}
+function closeChat(){
+  if(new URLSearchParams(location.search).has('exploration')){window.dispatchEvent(new Event('becoming:return-exploration'));return;}
+  setChat(false);stage.scrollTop=state.returnScroll||0;
 }
 function showSection(section){
-  if(!Object.hasOwn(labels,section))return;
+  if(!Object.hasOwn(labels,section))section='future';
   if(new URLSearchParams(location.search).has('exploration')){location.href='/?section='+encodeURIComponent(section);return;}
-  state.section=section;state.chatOpen=false;state.selectedGoal=null;
+  state.section=section;state.selectedGoal=null;state.selectedLearning=null;state.selfOpen=false;
   localStorage.setItem('becoming-section',section);
-  $('chat-stage').hidden=true;$('product-stage').hidden=false;
-  $('global-chat-button').textContent='和 AI 聊聊';$('search-open').hidden=true;$('exploration-open').hidden=section!=='future';
-  document.querySelector('.heading-line h1').textContent=labels[section];
-  document.querySelectorAll('[data-nav]').forEach(button=>{
-    const active=button.dataset.nav===section;
-    button.classList.toggle('active',active);
-    if(active)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');
-  });
-  stage.innerHTML='<div class="product-loading">正在打开你的个人空间…</div>';
+  setChat(false);
   if(section==='future')renderFuture();
   else if(section==='now')renderNow();
   else renderPast();
+  stage.scrollTop=0;
 }
+function quietInput(){
+  return '<form class="quiet-input" id="quiet-form"><span class="quiet-dot" aria-hidden="true"></span><input id="quiet-message" maxlength="16000" aria-label="聊聊此刻的想法" placeholder="聊聊此刻的想法…" autocomplete="off"><button type="submit" aria-label="进入聊聊">↑</button></form>';
+}
+function bindPorch(){
+  $('quiet-form').addEventListener('submit',event=>{event.preventDefault();openChat($('quiet-message').value.trim());});
+  $('quiet-message').addEventListener('focus',()=>openChat($('quiet-message').value));
+}
+function intro(){
+  return state.firstRunIntro?'<section class="first-run-intro"><div class="first-run-copy"><h2>成为更好的自己</h2><p>梳理人生方向、学习、实践、回顾，也可以随时聊聊。对话保存在本地；生成回复时，相关内容会发送至你配置的模型服务。</p></div><div class="first-run-actions"><button class="first-run-primary" data-action="first-run-explore" type="button">探索人生意义</button><button class="first-run-secondary" data-action="first-run-chat" type="button">自由聊聊</button><button class="first-run-dismiss" data-action="first-run-dismiss" type="button">先看看空间</button></div></section>':'';
+}
+
 function statusLabel(status){
   return ({active:'进行中',paused:'已暂停',completed:'已完成',pending:'待开始',done:'已完成',skipped:'已跳过',recorded:'已记录'})[status]||status||'';
 }
 function renderFuture(){
-  stage.innerHTML=`
-    <div class="product-page">
-      <section class="module-intro"><h2>你想把人生带向哪里？</h2><p>从一个想法或目标开始。</p></section>
-      <div class="product-grid two-columns">
-        <section class="product-card"><div class="card-heading">${cardIcon('compass','blue')}<h3>人生意义探索</h3></div><p>梳理你在意的事、期待的生活和人生方向。</p><button class="primary-button" data-action="meaning" type="button">开始 / 继续探索</button></section>
-        <section class="product-card"><div class="card-heading">${cardIcon('target','blue')}<h3>想实现什么？</h3></div><p>先记下想实现的事，再逐步理清路径。</p><form id="goal-create-form" class="stack-form"><label for="goal-text">写下一个你想实现的目标</label><input id="goal-text" name="text" maxlength="2000" required placeholder="例如：做出一款自己喜欢的游戏"><button class="primary-button" type="submit">创建目标</button></form></section>
-      </div>
-      <section class="product-section"><div class="section-heading"><h3>我的目标</h3><span class="section-description">按自己的节奏推进</span></div><div id="goal-list" class="goal-list"><div class="empty-state">正在读取目标…</div></div></section>
-    </div>`;
-  $('goal-create-form').addEventListener('submit',createGoal);
-  loadGoals();
+  stage.innerHTML=`<div class="porch">${intro()}<div class="porch-grid"><section class="porch-list"><h1>未来</h1><div id="goal-list" class="goal-list"><p class="empty-inline">读取中…</p></div>
+    <button class="new-link" data-action="new-goal" type="button">+ 新目标</button><form id="goal-create-form" class="quick-create" hidden><input id="goal-text" name="text" maxlength="2000" required placeholder="目标名称" aria-label="目标名称"><button type="submit">创建</button></form></section>
+    <section class="porch-focus"><button class="meaning-ring" data-action="meaning" type="button" aria-label="人生意义：开始或继续探索"><span class="ring-inner">${iconSvg('compass')}</span></button><button class="focus-link" data-action="meaning" type="button">人生意义 · 继续探索 →</button><button class="focus-link secondary" data-action="self" type="button">认识自己 →</button></section></div>${quietInput()}</div>`;
+  $('goal-create-form').addEventListener('submit',createGoal);bindPorch();loadGoals();
 }
+function renderSelf(){
+  state.selfOpen=true;state.selectedGoal=null;
+  stage.innerHTML=`<div class="product-page workbench"><button class="back-link" data-action="goal-back" type="button">← 返回未来</button><h1>认识自己</h1><div class="workbench-columns"><section><h2>探索视角</h2><button class="plain-row" data-action="meaning" type="button">人生意义探索 <small>深度引导 →</small></button><button class="plain-row" data-action="prompt" data-prompt="我想聊聊自己的性格特点和行为模式。" type="button">性格与行为模式 <small>自我观察 →</small></button><button class="plain-row" data-action="prompt" data-prompt="我想梳理自己的优势、兴趣和擅长的事情。" type="button">优势与兴趣 <small>自我观察 →</small></button><button class="plain-row" data-action="prompt" data-prompt="你觉得我最近的状态怎么样？" type="button">最近的自己 <small>回顾 →</small></button></section><section><h2>我对自己的理解</h2><p class="empty-inline">个人理解的查看与修订将在后续版本开放。</p></section></div></div>`;
+}
+
 async function loadGoals(){
   const list=$('goal-list');if(!list)return;
   try{
     const {goals=[]}=await api('/api/goals');
-    if(!goals.length){list.innerHTML='<div class="empty-state"><strong>还没有创建目标</strong><span>无论是一个小愿望，还是一件长期想做的事，都可以从这里开始。</span></div>';return;}
-    list.innerHTML=goals.map(goal=>`<article class="goal-row"><button class="goal-open" type="button" data-action="open-goal" data-id="${goal.id}"><span class="goal-row-main"><strong>${esc(goal.text)}</strong><small>${dateText(goal.created_at)}</small></span><span class="status-pill ${esc(goal.status)}">${statusLabel(goal.status)}</span><span class="goal-arrow" aria-hidden="true">${iconSvg('arrow')}</span></button></article>`).join('');
+    if(!goals.length){list.innerHTML='<p class="empty-inline">暂无目标</p>';return;}
+    list.innerHTML=goals.map(goal=>`<article class="goal-row"><button class="goal-open" type="button" data-action="open-goal" data-id="${goal.id}"><span class="goal-row-main"><strong>${esc(goal.text)}</strong></span><span class="status-pill ${esc(goal.status)}">${statusLabel(goal.status)}</span><span class="goal-arrow" aria-hidden="true">${iconSvg('arrow')}</span></button></article>`).join('');
   }catch(error){list.innerHTML='<div class="empty-state error-state">'+esc(error.message)+'</div>';}
 }
 async function createGoal(event){
@@ -127,15 +156,16 @@ async function createGoal(event){
 async function renderGoalDetail(id){
   try{
     const data=await api('/api/goals/'+id),goal=data.goal,items=data.items||[];
-    state.selectedGoal=goal;
+    if(state.section!=='future')return;
+    state.selectedGoal={...goal,items};state.selectedLearning=null;state.selfOpen=false;
     const actions=items.filter(item=>item.kind==='action'),reflections=items.filter(item=>item.kind==='reflection');
     stage.innerHTML=`
-      <div class="product-page">
+      <div class="product-page workbench">
         <button class="back-link" data-action="goal-back" type="button">${iconSvg('arrowLeft')} 返回目标列表</button>
-        <section class="goal-detail-header"><div><h2>${esc(goal.text)}</h2><p>可以根据实际情况随时调整。</p></div><select id="goal-status" aria-label="目标状态"><option value="active" ${goal.status==='active'?'selected':''}>进行中</option><option value="paused" ${goal.status==='paused'?'selected':''}>已暂停</option><option value="completed" ${goal.status==='completed'?'selected':''}>已完成</option></select></section>
-        <div class="detail-actions"><button class="primary-button" data-action="goal-ai" type="button">和智能体一起规划</button><button class="text-button danger-text" data-action="goal-delete" type="button">删除目标</button></div>
-        <section class="product-card"><div class="section-heading compact-heading"><h3>推进过程</h3></div><p class="card-muted">需要时添加下一步行动。</p><form id="goal-action-form" class="inline-form"><input name="text" maxlength="2000" required placeholder="添加一个行动或下一步尝试"><button class="primary-button" type="submit">添加</button></form><div class="record-list">${actions.length?actions.map(item=>`<div class="record-row"><label class="action-check"><input type="checkbox" data-action="toggle-action" data-id="${item.id}" ${item.status==='done'?'checked':''}><span>${esc(item.text)}</span></label><span class="status-pill ${esc(item.status)}">${statusLabel(item.status)}</span></div>`).join(''):'<div class="empty-inline">还没有行动记录。需要时再添加即可。</div>'}</div></section>
-        <section class="product-card"><div class="section-heading compact-heading"><h3>过程中的想法</h3></div><form id="goal-reflection-form" class="stack-form"><textarea name="text" rows="3" maxlength="2000" required placeholder="记录一次尝试、发现或新的想法（可选）"></textarea><button class="secondary-button" type="submit">保存一条记录</button></form><div class="record-list">${reflections.length?reflections.map(item=>`<article class="reflection-row"><p>${esc(item.text)}</p><small>${dateText(item.created_at)}</small><button class="text-button danger-text" data-action="delete-item" data-id="${item.id}" type="button">删除</button></article>`).join(''):'<div class="empty-inline">还没有过程记录。</div>'}</div></section>
+        <section class="goal-detail-header"><div><h2>${esc(goal.text)}</h2></div><select id="goal-status" aria-label="目标状态"><option value="active" ${goal.status==='active'?'selected':''}>进行中</option><option value="paused" ${goal.status==='paused'?'selected':''}>已暂停</option><option value="completed" ${goal.status==='completed'?'selected':''}>已完成</option></select></section>
+        <div class="detail-actions"><button class="primary-button" data-action="goal-ai" type="button">聊聊这个目标</button><button class="text-button danger-text" data-action="goal-delete" type="button">删除目标</button></div>
+        <div class="workbench-columns"><section class="product-card"><div class="section-heading compact-heading"><h3>下一步</h3></div><form id="goal-action-form" class="inline-form"><input name="text" maxlength="2000" required placeholder="添加一个行动或下一步尝试"><button class="primary-button" type="submit">添加</button></form><div class="record-list">${actions.length?actions.map(item=>`<div class="record-row"><label class="action-check"><input type="checkbox" data-action="toggle-action" data-id="${item.id}" ${item.status==='done'?'checked':''}><span>${esc(item.text)}</span></label><span class="status-pill ${esc(item.status)}">${statusLabel(item.status)}</span></div>`).join(''):'<div class="empty-inline">还没有行动记录。需要时再添加即可。</div>'}</div></section>
+        <section class="product-card"><div class="section-heading compact-heading"><h3>过程记录</h3></div><form id="goal-reflection-form" class="stack-form"><textarea name="text" rows="3" maxlength="2000" required placeholder="记录一次尝试、发现或新的想法（可选）"></textarea><button class="secondary-button" type="submit">保存一条记录</button></form><div class="record-list">${reflections.length?reflections.map(item=>`<article class="reflection-row"><p>${esc(item.text)}</p><small>${dateText(item.created_at)}</small><button class="text-button danger-text" data-action="delete-item" data-id="${item.id}" type="button">删除</button></article>`).join(''):'<div class="empty-inline">还没有过程记录。</div>'}</div></section></div>
       </div>`;
     $('goal-action-form').addEventListener('submit',event=>addGoalChild(event,state.selectedGoal.id,'actions'));
     $('goal-reflection-form').addEventListener('submit',event=>addGoalChild(event,state.selectedGoal.id,'reflections'));
@@ -163,131 +193,117 @@ async function deleteGoalItem(id){
 }
 
 function renderNow(){
-  stage.innerHTML=`
-    <div class="product-page">
-      <section class="module-intro"><h2>现在</h2><p>学习、练习，或聊聊最近的自己。</p></section>
-      <section class="product-section"><div class="section-heading"><h3>我的学习</h3><span class="section-description">学习主题与笔记</span></div><div id="learning-list" class="learning-list"><div class="empty-state">正在读取学习记录…</div></div></section>
-      <div class="product-grid two-columns">
-        <section class="product-card"><div class="card-heading">${cardIcon('book')}<h3>知识学习</h3></div><p>让智能体帮你解释概念、梳理知识、举例并练习。</p><form id="learning-create-form" class="stack-form"><label for="learning-topic">你想学习什么？</label><input id="learning-topic" name="topic" maxlength="160" required placeholder="例如：心理学、哲学、Python、AI Agent"><label for="learning-intention">想学到什么程度？（可选）</label><input id="learning-intention" name="intention" maxlength="1000" placeholder="例如：建立整体认识，能独立做一个小项目"><button class="primary-button" type="submit">开始学习</button></form></section>
-        <section class="product-card meditation-card"><div class="card-heading">${cardIcon('wind')}<h3>呼吸觉察</h3></div><p>用几分钟练习自然呼吸，留意此刻的身体和感受。不适时随时停止。</p><div class="practice-controls"><label for="practice-duration">练习时长</label><select id="practice-duration"><option value="60">1 分钟</option><option value="180" selected>3 分钟</option><option value="300">5 分钟</option><option value="600">10 分钟</option></select></div><div class="breath-orb" id="breath-orb"><span id="breath-phase">准备好后开始</span></div><div class="practice-clock" id="practice-clock">03:00</div><div class="practice-actions"><button class="primary-button" id="practice-start" data-action="practice-start" type="button">开始练习</button><button class="secondary-button" id="practice-finish" data-action="practice-finish" type="button" hidden>结束并保存</button><button class="text-button" id="practice-cancel" data-action="practice-cancel" type="button" hidden>取消</button></div><div class="practice-hint" id="practice-hint">跟随呼吸的节奏即可。</div></section>
-      </div>
-      <section class="product-section"><div class="section-heading"><h3>认识自己</h3><span class="section-description">从真实经历中寻找线索</span></div><div class="product-grid three-columns">
-        <button class="prompt-card" data-action="prompt" data-prompt="我想聊聊自己的性格特点和行为模式。" type="button"><strong>性格与行为模式</strong><span>看看自己习惯如何思考和行动</span><i>开始交流</i></button>
-        <button class="prompt-card" data-action="prompt" data-prompt="我想梳理自己的优势、兴趣和擅长的事情。" type="button"><strong>优势与兴趣</strong><span>发现让自己投入的事情</span><i>开始交流</i></button>
-        <button class="prompt-card" data-action="prompt" data-prompt="你觉得我最近的状态怎么样？" type="button"><strong>最近的自己</strong><span>回看近期状态的变化</span><i>开始交流</i></button>
-      </div></section>
-    </div>`;
-  $('learning-create-form').addEventListener('submit',createLearning);
-  loadLearning();syncPracticeUI();
+  stage.innerHTML=`<div class="porch"><div class="porch-grid"><section class="porch-list"><h1>现在</h1><div id="learning-list" class="learning-list"><p class="empty-inline">读取中…</p></div><button class="new-link" data-action="new-learning" type="button">+ 新学习主题</button><form id="learning-create-form" class="quick-create" hidden><input id="learning-topic" name="topic" maxlength="160" required placeholder="学习主题" aria-label="学习主题"><button type="submit">创建</button></form></section>
+    <section class="porch-focus practice-focus"><div class="practice-modes" role="group" aria-label="练习方式"><button data-action="practice-mode" data-mode="breathing" aria-pressed="true" type="button">呼吸觉察</button><button data-action="practice-mode" data-mode="focus" aria-pressed="false" type="button">安静专注</button></div><div class="breath-orb" id="breath-orb"><span id="breath-phase">准备</span><div class="practice-clock" id="practice-clock">03:00</div></div><div class="practice-controls"><label for="practice-duration">时长</label><select id="practice-duration"><option value="60">1 分钟</option><option value="180" selected>3 分钟</option><option value="300">5 分钟</option><option value="600">10 分钟</option></select></div><div class="practice-actions"><button class="primary-button" id="practice-start" data-action="practice-start" type="button">开始练习</button><button class="secondary-button" id="practice-finish" data-action="practice-finish" type="button" hidden>结束</button><button class="text-button" id="practice-save" data-action="practice-save" type="button" hidden>记入过去</button><button class="text-button" id="practice-cancel" data-action="practice-cancel" type="button" hidden>不保存</button></div><div id="practice-hint" hidden></div></section></div>${quietInput()}</div>`;
+  $('learning-create-form').addEventListener('submit',createLearning);bindPorch();loadLearning();syncPracticeUI();
 }
 async function createLearning(event){
-  event.preventDefault();const form=event.currentTarget,topic=form.querySelector('[name="topic"]').value.trim(),intention=form.querySelector('[name="intention"]').value.trim();if(!topic)return;
+  event.preventDefault();const form=event.currentTarget,topic=form.querySelector('[name="topic"]').value.trim();if(!topic)return;
   const button=form.querySelector('button[type="submit"]');button.disabled=true;
-  try{
-    const {record}=await api('/api/learning',{method:'POST',body:json({topic,intention})});form.reset();toast('已创建学习记录');
-    openChat('我想开始学习「'+record.topic+'」。',true,{instruction:'作为学习伙伴，先了解用户已有基础和当前问题，再选择合适的解释、案例、图示或互动练习。不要默认安排课程或打卡计划。',data:{topic:record.topic,intention:record.intention||''}});
-  }catch(error){toast(error.message);}finally{button.disabled=false;}
+  try{const {record}=await api('/api/learning',{method:'POST',body:json({topic,intention:''})});state.learning.push(record);renderLearningDetail(record.id);}
+  catch(error){toast(error.message);}finally{button.disabled=false;}
 }
-async function loadLearning({openIds=[]}={}){
+async function loadLearning(){
   const list=$('learning-list');if(!list)return;
   try{
     const {records=[]}=await api('/api/learning');state.learning=records;
-    if(!records.length){list.innerHTML='<div class="empty-state"><strong>还没有学习记录</strong><span>开始一个你感兴趣的主题，它就会出现在这里。</span></div>';return;}
-    list.innerHTML=records.map(record=>`<details class="learning-record" data-id="${esc(record.id)}"><summary><span><strong>${esc(record.topic)}</strong><small>${dateText(record.created_at)} · ${statusLabel(record.status)}</small></span><span class="record-chevron" aria-hidden="true">${iconSvg('chevronDown')}</span></summary><div class="learning-record-body">${record.intention?'<p class="record-intention">'+esc(record.intention)+'</p>':''}<form class="learning-update-form" data-id="${esc(record.id)}"><label>学习笔记（可选）</label><textarea name="notes" rows="3" maxlength="4000" placeholder="记录重要概念、问题或自己的理解…">${esc(record.notes)}</textarea><div class="inline-form"><select name="status"><option value="active" ${record.status==='active'?'selected':''}>进行中</option><option value="paused" ${record.status==='paused'?'selected':''}>已暂停</option><option value="completed" ${record.status==='completed'?'selected':''}>已完成</option></select><button class="secondary-button" type="submit">保存记录</button></div></form><button class="text-button" data-action="continue-learning" data-id="${esc(record.id)}" type="button">继续和智能体学习</button></div></details>`).join('');
-    list.querySelectorAll('.learning-update-form').forEach(form=>form.addEventListener('submit',updateLearning));
-    list.querySelectorAll('.learning-record').forEach(item=>{item.open=openIds.includes(item.dataset.id);});
-  }catch(error){list.innerHTML='<div class="empty-state error-state">'+esc(error.message)+'</div>';}
+    list.innerHTML=records.length?records.map(record=>`<button class="plain-row learning-open" data-action="open-learning" data-id="${esc(record.id)}" type="button"><span>${esc(record.topic)}</span><small>${esc(statusLabel(record.status))}</small><span class="row-arrow" aria-hidden="true">→</span></button>`).join(''):'<p class="empty-inline">暂无学习主题</p>';
+  }catch(error){list.innerHTML='<p class="empty-state error-state">'+esc(error.message)+'</p>';}
 }
-async function updateLearning(event){
-  event.preventDefault();const form=event.currentTarget,list=$('learning-list');
-  const openIds=[...list.querySelectorAll('.learning-record[open]')].map(item=>item.dataset.id);
-  try{await api('/api/learning/'+encodeURIComponent(form.dataset.id),{method:'PATCH',body:json({notes:form.querySelector('[name="notes"]').value,status:form.querySelector('[name="status"]').value})});toast('学习记录已更新');await loadLearning({openIds});}
-  catch(error){toast(error.message);}
-}
-function continueLearning(id){
+function renderLearningDetail(id){
   const record=state.learning.find(item=>item.id===id);if(!record)return;
-  openChat('我们继续学习「'+record.topic+'」。',true,{instruction:'请根据用户之前的学习目标和笔记，从已有理解出发继续。避免重复已掌握内容；先确认当前疑问，再进行讲解或练习。',data:{topic:record.topic,intention:record.intention||'',previous_notes:record.notes||''}});
+  state.selectedLearning=record;state.selectedGoal=null;state.selfOpen=false;
+  stage.innerHTML=`<div class="product-page workbench learning-workbench"><div class="workbench-toolbar"><button class="back-link" data-action="learning-back" type="button">← 返回现在</button><button class="focus-link" data-action="continue-learning" data-id="${esc(id)}" type="button">和 AI 一起学 →</button></div><h1>${esc(record.topic)}</h1><form class="learning-update-form" data-id="${esc(id)}"><label>学习状态 <select name="status"><option value="active" ${record.status==='active'?'selected':''}>进行中</option><option value="paused" ${record.status==='paused'?'selected':''}>暂停</option><option value="completed" ${record.status==='completed'?'selected':''}>已告一段落</option></select></label><label>学习意图<input name="intention" maxlength="1000" value="${esc(record.intention||'')}" placeholder="想学到什么程度？"></label><label>个人笔记<textarea name="notes" rows="12" maxlength="4000" placeholder="写下自己的理解…">${esc(record.notes||'')}</textarea></label><button class="secondary-button" type="submit">保存笔记</button><span id="learning-save-state" role="status"></span></form></div>`;
+  const form=stage.querySelector('.learning-update-form');form.addEventListener('submit',event=>{event.preventDefault();void saveLearning(form);});
+  form.addEventListener('input',()=>{clearTimeout(form.saveTimer);$('learning-save-state').textContent='待保存';form.saveTimer=setTimeout(()=>void saveLearning(form),700);});
 }
-function startPractice(){
-  if(state.practice?.running)return;
-  const duration=Number($('practice-duration').value);
-  if(!Number.isSafeInteger(duration)||duration<1)return;
-  state.practice={duration,startedAt:Date.now(),running:true,interval:setInterval(updatePractice,250)};
-  $('practice-duration').disabled=true;$('practice-start').hidden=true;$('practice-finish').hidden=false;$('practice-cancel').hidden=false;
-  $('practice-hint').textContent='跟随圆形的缓慢变化，自然地吸气与呼气。';updatePractice();
+let learningSave=Promise.resolve();
+function saveLearning(form){
+  clearTimeout(form.saveTimer);
+  const id=form.dataset.id,patch={notes:form.elements.notes.value,intention:form.elements.intention.value,status:form.elements.status.value};
+  const run=async()=>{const previous=state.learning.find(item=>item.id===id);if(previous&&Object.keys(patch).every(k=>patch[k]===previous[k])){if(form.isConnected&&$('learning-save-state'))$('learning-save-state').textContent='已保存';return previous;}const {record}=await api('/api/learning/'+encodeURIComponent(id),{method:'PATCH',body:json(patch)});state.learning=state.learning.map(item=>item.id===id?record:item);if(state.selectedLearning?.id===id)state.selectedLearning=record;if(form.isConnected&&$('learning-save-state'))$('learning-save-state').textContent='已保存';return record;};
+  const next=learningSave.catch(()=>{}).then(run);learningSave=next;
+  return next.catch(error=>{toast(error.message);return null;});
 }
-function updatePractice(){
-  const practice=state.practice;if(!practice?.running)return;
-  const elapsed=Math.min(practice.duration,Math.floor((Date.now()-practice.startedAt)/1000)),remaining=Math.max(0,practice.duration-elapsed);
-  const phase=elapsed%10<5?'吸气':'呼气';
-  if($('breath-orb')&&$('breath-phase')&&$('practice-clock')){
-    $('breath-orb').classList.toggle('inhale',phase==='吸气');$('breath-orb').classList.toggle('exhale',phase==='呼气');
-    $('breath-phase').textContent=elapsed===0?'自然吸气':phase;$('practice-clock').textContent=clock(remaining);
-  }
-  if(remaining===0)finishPractice(true);
-}
-async function finishPractice(save){
-  const practice=state.practice;if(!practice?.running)return;
-  practice.running=false;clearInterval(practice.interval);
-  const completed=Math.min(practice.duration,Math.max(0,Math.floor((Date.now()-practice.startedAt)/1000)));state.practice=null;
-  if($('practice-duration'))$('practice-duration').disabled=false;
-  if($('practice-start'))$('practice-start').hidden=false;
-  if($('practice-finish'))$('practice-finish').hidden=true;
-  if($('practice-cancel'))$('practice-cancel').hidden=true;
-  if($('breath-orb'))$('breath-orb').classList.remove('inhale','exhale');
-  if($('breath-phase'))$('breath-phase').textContent=save&&completed?'练习完成':'准备好后开始';
-  if($('practice-clock'))$('practice-clock').textContent=clock(Number($('practice-duration')?.value||180));
-  if($('practice-hint'))$('practice-hint').textContent='跟随呼吸的节奏即可。';
-  if(save&&completed){
-    try{await api('/api/practice',{method:'POST',body:json({kind:'meditation',title:'呼吸觉察',duration_seconds:practice.duration,completed_seconds:completed})});toast('练习已记录');}
-    catch(error){toast('练习已结束，但记录未能保存：'+error.message);}
-  }else toast('已结束练习，没有保存记录');
-}
-function syncPracticeUI(){
-  if(!state.practice?.running)return;
-  $('practice-duration').disabled=true;$('practice-start').hidden=true;$('practice-finish').hidden=false;$('practice-cancel').hidden=false;updatePractice();
+async function continueLearning(id){
+  const form=stage.querySelector('.learning-update-form');const record=form?await saveLearning(form):state.learning.find(item=>item.id===id);if(!record)return;
+  openChat('我们继续学习「'+record.topic+'」。',true,{instruction:'请根据用户之前的学习目标和笔记，从已有理解出发继续。避免重复已掌握内容；先确认当前疑问，再进行讲解或练习。',data:{topic:record.topic,intention:record.intention||'',previous_notes:record.notes||''}},record.topic);
 }
 
-async function renderPast(){
-  stage.innerHTML=`
-    <div class="product-page">
-      <section class="module-intro"><h2>过去</h2><p>回看学习、练习和目标推进中的变化。</p></section>
-      <section class="product-grid three-columns history-stats" id="history-stats"><div class="stat-card">正在整理记录…</div></section>
-      <section class="product-section"><div class="section-heading"><h3>最近的片段</h3><span class="section-description">留下来的笔记与过程记录</span></div><div id="past-timeline" class="history-timeline"><div class="empty-inline">正在整理记录…</div></div></section>
-      <section class="product-card analysis-card"><div class="card-heading">${cardIcon('message','blue')}<h3>从经历中发现线索</h3></div><p>提出一个问题，让智能体结合你的记录一起回顾。</p><form id="past-analysis-form" class="stack-form"><label for="past-analysis-question">你想分析的问题</label><textarea id="past-analysis-question" rows="2" maxlength="1000" placeholder="例如：回顾最近的学习和修炼，我有哪些变化？"></textarea><button class="primary-button" type="submit">结合我的记录进行分析</button></form></section>
-      <section class="product-section"><div class="section-heading"><h3>学习记录</h3></div><div id="past-learning" class="history-list"></div></section>
-      <section class="product-section"><div class="section-heading"><h3>修炼记录</h3></div><div id="past-practice" class="history-list"></div></section>
-      <section class="product-section"><div class="section-heading"><h3>目标与成长</h3></div><div id="past-goals" class="history-list"></div></section>
-      <section class="product-section"><div class="section-heading"><h3>人生意义探索</h3></div><div id="past-explorations" class="history-list"></div></section>
-    </div>`;
-  $('past-analysis-form').addEventListener('submit',analyzePast);
-  try{
-    const data=await api('/api/past');state.past=data;
-    const learning=data.learning_records||[],practice=data.practice_records||[],goals=data.goals||[],explorations=data.meaning_explorations||[];
-    $('history-stats').innerHTML=[['学习主题',learning.length,'已保存的学习记录'],['修炼练习',practice.length,'实际完成的练习'],['目标与探索',goals.length+explorations.length,'目标及人生探索']].map(([label,count,description])=>`<div class="stat-card"><strong>${count}</strong><span>${label}</span><small>${description}</small></div>`).join('');
-    const moments=[];
-    for(const item of learning){
-      const note=(item.notes||'').trim(),intention=(item.intention||'').trim();
-      if(note||intention)moments.push({at:item.created_at,kind:'学习',title:item.topic,text:note||intention});
-    }
-    for(const item of practice)moments.push({at:item.completed_at||item.created_at,kind:'练习',title:item.title,text:'完成 '+durationText(item.completed_seconds)+' 的练习'});
-    for(const goal of goals){
-      for(const item of goal.entries||[]){
-        if(item.kind==='reflection'||item.status==='done')moments.push({at:item.created_at,kind:item.kind==='reflection'?'反思':'行动',title:goal.text,text:item.text});
-      }
-    }
-    for(const item of explorations)moments.push({at:item.created_at,kind:'探索',title:'人生意义探索',text:item.turn_count+' 轮交流'});
-    moments.sort((a,b)=>dateValue(b.at)-dateValue(a.at));
-    $('past-timeline').innerHTML=moments.length?moments.slice(0,12).map(item=>`<article class="history-moment"><div class="history-moment-meta"><span>${esc(item.kind)}</span><time>${dateText(item.at)}</time></div><strong>${esc(item.title)}</strong><p>${esc(item.text)}</p></article>`).join(''):'<div class="empty-inline">留下的学习笔记、练习和过程反思会出现在这里。</div>';
-    $('past-learning').innerHTML=learning.length?learning.map(item=>`<details class="history-goal history-learning"><summary><span><strong>${esc(item.topic)}</strong><small>${statusLabel(item.status)} · ${dateText(item.created_at)}</small></span><span class="history-goal-count">查看详情</span></summary><div class="history-goal-body"><div><b>学习目标</b><p>${esc(item.intention||'未设置')}</p></div><div><b>学习笔记</b><p>${esc(item.notes||'尚未记录')}</p></div></div></details>`).join(''):'<div class="empty-inline">还没有学习记录。</div>';
-    $('past-practice').innerHTML=practice.length?practice.map(item=>`<article class="history-row"><div><strong>${esc(item.title)}</strong><p>完成 ${durationText(item.completed_seconds)} · 计划 ${durationText(item.duration_seconds)}</p></div><small>${dateText(item.completed_at)}</small></article>`).join(''):'<div class="empty-inline">还没有修炼记录。</div>';
-    $('past-goals').innerHTML=goals.length?goals.map(goal=>{
-      const entries=goal.entries||[],actions=entries.filter(item=>item.kind==='action'),reflections=entries.filter(item=>item.kind==='reflection');
-      return `<details class="history-goal"><summary><span><strong>${esc(goal.text)}</strong><small>${statusLabel(goal.status)} · ${dateText(goal.updated_at||goal.created_at)}</small></span><span class="history-goal-count">${actions.filter(item=>item.status==='done').length} / ${actions.length} 项行动 · ${reflections.length} 条反思</span></summary><div class="history-goal-body"><div><b>行动</b>${actions.length?actions.map(item=>`<p>${esc(item.text)} <small>${statusLabel(item.status)}</small></p>`).join(''):'<p>没有行动记录</p>'}</div><div><b>过程记录</b>${reflections.length?reflections.map(item=>`<p>${esc(item.text)} <small>${dateText(item.created_at)}</small></p>`).join(''):'<p>没有过程记录</p>'}</div></div></details>`;
-    }).join(''):'<div class="empty-inline">还没有目标成长记录。</div>';
-    $('past-explorations').innerHTML=explorations.length?explorations.map(item=>`<article class="history-row"><div><strong>人生意义探索</strong><p>${item.turn_count} 轮交流</p></div><small>${dateText(item.created_at)}</small></article>`).join(''):'<div class="empty-inline">还没有人生意义探索记录。</div>';
-  }catch(error){stage.insertAdjacentHTML('beforeend','<div class="empty-state error-state">'+esc(error.message)+'</div>');}
+function practiceMode(mode){
+  if(state.practice)return;
+  state.practiceMode=mode;
+  const durations=mode==='focus'?[900,1500,2700]:[60,180,300,600];
+  $('practice-duration').replaceChildren(...durations.map((n,i)=>{const option=document.createElement('option');option.value=n;option.textContent=n/60+' 分钟';option.selected=i===1;return option;}));
+  stage.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===mode)));
+  $('practice-clock').textContent=clock(Number($('practice-duration').value));
 }
+function startPractice(){
+  if(state.practice)return;
+  const duration=Number($('practice-duration').value);
+  if(!Number.isSafeInteger(duration)||duration<1)return;
+  state.practice={duration,mode:state.practiceMode||'breathing',startedAt:Date.now(),running:true,interval:setInterval(updatePractice,250)};
+  syncPracticeUI();updatePractice();
+}
+function updatePractice(){
+  const p=state.practice;if(!p?.running)return;
+  const elapsed=Math.min(p.duration,Math.max(0,Math.floor((Date.now()-p.startedAt)/1000))),remaining=p.duration-elapsed;
+  if($('breath-orb')){
+    const phase=p.mode==='focus'?'专注中':elapsed%10<5?'吸气':'呼气';
+    $('breath-orb').classList.toggle('inhale',phase==='吸气');$('breath-orb').classList.toggle('exhale',phase==='呼气');
+    $('breath-phase').textContent=phase;$('practice-clock').textContent=clock(remaining);
+  }
+  if(remaining===0)endPractice();
+}
+function endPractice(){
+  const p=state.practice;if(!p?.running)return;
+  p.running=false;clearInterval(p.interval);p.completed=Math.min(p.duration,Math.max(0,Math.floor((Date.now()-p.startedAt)/1000)));
+  syncPracticeUI();
+}
+async function finishPractice(save){
+  const p=state.practice;if(!p||p.saving)return;
+  if(p.running)endPractice();
+  if(save&&p.completed>0){
+    p.saving=true;if($('practice-save'))$('practice-save').disabled=true;
+    try{await api('/api/practice',{method:'POST',body:json({kind:p.mode==='focus'?'mindfulness':'meditation',title:p.mode==='focus'?'安静专注':'呼吸觉察',duration_seconds:p.duration,completed_seconds:p.completed})});toast('练习已记录');}
+    catch(error){p.saving=false;if($('practice-save'))$('practice-save').disabled=false;toast(error.message);return;}
+  }
+  state.practice=null;syncPracticeUI();
+}
+function syncPracticeUI(){
+  const p=state.practice;if(!$('practice-duration'))return;
+  if(!p){practiceMode(state.practiceMode||'breathing');}
+  else{
+    const durations=p.mode==='focus'?[900,1500,2700]:[60,180,300,600];
+    $('practice-duration').replaceChildren(...durations.map(n=>{const opt=document.createElement('option');opt.value=n;opt.textContent=n/60+' 分钟';opt.selected=n===p.duration;return opt;}));
+    stage.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===p.mode)));
+  }
+  $('practice-duration').disabled=!!p;stage.querySelectorAll('[data-mode]').forEach(b=>b.disabled=!!p);
+  $('practice-start').hidden=!!p;$('practice-finish').hidden=!p?.running;$('practice-save').hidden=!p||p.running||!p.completed;$('practice-cancel').hidden=!p||p.running;
+  if(!p||!p.running){$('breath-orb').classList.remove('inhale','exhale');$('breath-phase').textContent=p?'练习结束':'准备';$('practice-clock').textContent=clock(p?p.duration-p.completed:Number($('practice-duration').value));}
+  else updatePractice();
+}
+
+function renderTimeline(filter='全部'){
+  const target=$('past-timeline');if(!target)return;
+  const data=state.past||{},moments=[];
+  for(const item of data.learning_records||[])moments.push({at:item.updated_at||item.created_at,kind:'学习',title:item.topic,text:[item.intention,item.notes].filter(Boolean).join(' · '),action:'history-learning',id:item.id});
+  for(const item of data.practice_records||[])moments.push({at:item.completed_at||item.created_at,kind:'修炼',title:item.title,text:durationText(item.completed_seconds)});
+  for(const goal of data.goals||[]){
+    moments.push({at:goal.created_at,kind:'目标',title:goal.text,text:'新建目标',action:'history-goal',id:goal.id});
+    for(const item of goal.entries||[])moments.push({at:item.updated_at||item.created_at,kind:'目标',title:goal.text,text:item.text,action:'history-goal',id:goal.id});
+  }
+  for(const item of data.meaning_explorations||[])moments.push({at:item.updated_at||item.created_at,kind:'探索',title:'人生意义探索',text:'',action:'history-exploration',id:item.id});
+  moments.sort((a,b)=>dateValue(b.at)-dateValue(a.at));
+  const visible=moments.filter(item=>filter==='全部'||item.kind===filter);
+  target.innerHTML=visible.length?visible.map(item=>`<article class="timeline-entry"><time>${dateText(item.at)} ${dateValue(item.at)?new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit'}).format(new Date(dateValue(item.at))):''}</time>${item.action?'<button class="timeline-title" data-action="'+item.action+'" data-id="'+esc(item.id)+'" type="button">'+esc(item.title)+' →</button>':'<strong>'+esc(item.title)+'</strong>'}${item.text?'<p>'+esc(item.text)+'</p>':''}</article>`).join(''):'<p class="empty-inline">暂无记录</p>';
+}
+async function renderPast(){
+  stage.innerHTML=`<div class="porch"><div class="porch-grid"><section class="porch-list"><h1>过去</h1><div class="timeline-filters" role="group" aria-label="记录筛选">${['全部','学习','目标','探索','修炼'].map((item,i)=>'<button type="button" data-action="filter-past" data-filter="'+item+'" aria-pressed="'+(i===0)+'">'+item+'</button>').join('')}</div><div id="past-timeline" class="history-timeline"><p class="empty-inline">读取中…</p></div></section><section class="porch-focus history-focus"><h2>历史回看</h2><form id="past-analysis-form" class="stack-form"><textarea id="past-analysis-question" rows="4" maxlength="1000" aria-label="历史回看问题" placeholder="想回看什么？"></textarea><button class="primary-button" type="submit">分析线索 →</button></form></section></div>${quietInput()}</div>`;
+  $('past-analysis-form').addEventListener('submit',analyzePast);bindPorch();
+  try{state.past=await api('/api/past');renderTimeline();}catch(error){if($('past-timeline'))$('past-timeline').textContent=error.message;}
+}
+
 async function analyzePast(event){
   event.preventDefault();
   try{
@@ -298,24 +314,37 @@ async function analyzePast(event){
       goals:(data.goals||[]).slice(0,4).map(({text,status,created_at,updated_at,entries})=>({text:(text||'').slice(0,240),status,created_at,updated_at,entries:(entries||[]).slice(0,3).map(({kind,text,status,created_at})=>({kind,text:(text||'').slice(0,220),status,created_at}))})),
       meaning_explorations:(data.meaning_explorations||[]).slice(0,8).map(({created_at,turn_count})=>({created_at,turn_count}))
     };
-    openChat(question,true,{instruction:'请结合用户主动保存的历史记录分析当前问题。区分明确事实与推测；不要按记录数量评分，不要把缺少记录解释为没有发生，也不要为了得出成长结论而过度解读。证据不足时直接说明。',data:history});
+    openChat(question,true,{instruction:'请结合用户主动保存的历史记录分析当前问题。区分明确事实与推测；不要按记录数量评分，不要把缺少记录解释为没有发生，也不要为了得出成长结论而过度解读。证据不足时直接说明。',data:history},'历史回看');
   }catch(error){toast(error.message);}
 }
 
 stage.addEventListener('click',event=>{
   const button=event.target.closest('[data-action]');if(!button)return;
   const action=button.dataset.action,id=Number(button.dataset.id);
-  if(action==='meaning')$('exploration-open').click();
+  if(action==='first-run-explore'){window.dispatchEvent(new Event('becoming:start-exploration'));}
+  else if(action==='first-run-chat'){completeFirstRun();openChat();}
+  else if(action==='first-run-dismiss'){completeFirstRun();button.closest('.first-run-intro')?.remove();}
+  else if(action==='meaning')$('exploration-open').click();
+  else if(action==='new-goal'||action==='new-learning'){const form=$(action==='new-goal'?'goal-create-form':'learning-create-form');form.hidden=false;button.hidden=true;form.querySelector('input').focus();}
+  else if(action==='self')renderSelf();
+  else if(action==='open-learning')renderLearningDetail(button.dataset.id);
+  else if(action==='learning-back'){const form=stage.querySelector('.learning-update-form');if(form)void saveLearning(form).then(record=>{if(record)showSection('now');});else showSection('now');}
+  else if(action==='filter-past'){stage.querySelectorAll('[data-filter]').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));renderTimeline(button.dataset.filter);}
+  else if(action==='history-goal'){showSection('future');void renderGoalDetail(id);}
+  else if(action==='history-learning'){const record=state.past?.learning_records?.find(r=>r.id===button.dataset.id);if(record){state.section='now';localStorage.setItem('becoming-section','now');setChat(false);state.learning=[record];renderLearningDetail(record.id);}}
+  else if(action==='history-exploration'){sessionStorage.setItem('becoming-exploration-return','past');location.href='/?exploration='+encodeURIComponent(button.dataset.id);}
   else if(action==='open-goal')renderGoalDetail(id);
   else if(action==='goal-back')showSection('future');
-  else if(action==='goal-ai'&&state.selectedGoal)openChat('我想和你聊聊这个目标：'+state.selectedGoal.text,true,{instruction:'请结合你对用户的长期了解，先讨论目标背后的真实期待、现实约束和可行路径。不要默认生成严格任务清单，先交流，等用户需要时再规划。',data:{goal:state.selectedGoal.text}});
+  else if(action==='goal-ai'&&state.selectedGoal)openChat('我想和你聊聊这个目标：'+state.selectedGoal.text,true,{instruction:'请结合你对用户的长期了解，先讨论目标背后的真实期待、现实约束和可行路径。不要默认生成严格任务清单，先交流，等用户需要时再规划。',data:{goal:state.selectedGoal.text,status:state.selectedGoal.status,items:(state.selectedGoal.items||[]).map(({kind,text,status})=>({kind,text:String(text||'').slice(0,500),status})).slice(0,16)}},state.selectedGoal.text);
   else if(action==='goal-delete'&&state.selectedGoal)deleteGoal(state.selectedGoal.id);
   else if(action==='delete-item')deleteGoalItem(id);
   else if(action==='prompt')openChat(button.dataset.prompt,true);
   else if(action==='continue-learning')continueLearning(button.dataset.id);
   else if(action==='practice-start')startPractice();
-  else if(action==='practice-finish')finishPractice(true);
-  else if(action==='practice-cancel')finishPractice(false);
+  else if(action==='practice-mode')practiceMode(button.dataset.mode);
+  else if(action==='practice-finish')endPractice();
+  else if(action==='practice-save')void finishPractice(true);
+  else if(action==='practice-cancel')void finishPractice(false);
 });
 stage.addEventListener('change',event=>{
   const target=event.target;
@@ -324,23 +353,27 @@ stage.addEventListener('change',event=>{
   else if(target.id==='practice-duration'&&!state.practice?.running)$('practice-clock').textContent=clock(Number(target.value));
 });
 
-window.addEventListener('becoming:navigate',event=>showSection(event.detail?.section));
-window.addEventListener('becoming:toggle-chat',()=>state.chatOpen?showSection(state.section):openChat());
+window.addEventListener('becoming:navigate',event=>{const form=stage.querySelector('.learning-update-form');if(form)void saveLearning(form).then(record=>{if(record)showSection(event.detail?.section);});else showSection(event.detail?.section);});
+window.addEventListener('becoming:toggle-chat',()=>{if(state.chatOpen){closeChat();return;}const form=stage.querySelector('.learning-update-form');if(form)void saveLearning(form).then(record=>{if(record)openChat();});else openChat();});
+$('chat-return').addEventListener('click',closeChat);
 window.addEventListener('becoming:open-chat',event=>openChat(event.detail?.prompt||'',!!event.detail?.send));
 
 const params=new URLSearchParams(location.search);
+const hadWorkspace=!!localStorage.getItem('becoming-section');
+if(!hadWorkspace&&!params.has('section')&&!params.has('exploration')&&!params.has('chat')&&!localStorage.getItem('becoming-intro-seen')){
+  localStorage.setItem('becoming-intro-pending','1');
+}
+state.firstRunIntro=localStorage.getItem('becoming-intro-pending')==='1'&&!localStorage.getItem('becoming-intro-seen');
 if(params.has('exploration')){
   state.section=params.get('section')||localStorage.getItem('becoming-section')||'future';
-  document.querySelectorAll('[data-nav]').forEach(button=>button.classList.toggle('active',button.dataset.nav===state.section));
+  document.querySelectorAll('[data-nav]').forEach(button=>{
+    const active=button.dataset.nav===state.section;
+    button.classList.toggle('active',active);
+    if(active)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');
+  });
   openChat();
 }else{
   const requested=params.get('section'),saved=localStorage.getItem('becoming-section');
-  if(requested||saved)showSection(requested||saved);
-  else{
-    state.section='future';
-    localStorage.setItem('becoming-section','future');
-    document.querySelectorAll('[data-nav]').forEach(button=>button.classList.toggle('active',button.dataset.nav==='future'));
-    openChat();
-    document.querySelector('.heading-line h1').textContent='AI 好友';
-  }
+  showSection(requested||saved||'future');
+  if(params.has('chat'))openChat();
 }

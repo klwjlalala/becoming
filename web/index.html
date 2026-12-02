@@ -3,52 +3,41 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f7f5f2">
-  <meta name="description" content="一个越来越懂你的 AI 朋友，陪你聊生活、认识自己。">
-  <title>成为更好的自己 · AI 好友</title>
+  <meta name="theme-color" content="#F7F9FC">
+  <meta name="description" content="一个以你真实生活为中心，支持自我探索、学习、实践与回顾的个人成长空间。">
+  <title>成为更好的自己</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <div class="app-shell">
-    <aside class="sidebar" aria-label="主导航">
+    <header class="app-header">
       <a class="brand" href="/" aria-label="成为更好的自己首页">
         <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21v-8"/><path d="M12 13C6 13 4 9 4 5c4 0 8 2 8 8Z"/><path d="M12 15c0-5 3-8 8-9 0 5-2 9-8 9Z"/></svg></span>
         <span class="brand-copy"><strong>成为更好的自己</strong></span>
       </a>
+      <div class="chat-back-area" hidden><button id="chat-return" type="button">← 返回</button><button id="exploration-back" type="button" hidden>返回聊聊</button></div>
       <nav class="primary-nav" aria-label="人生时间维度">
-        <button class="nav-item" type="button" data-nav="future">
-          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg></span><span class="nav-label">未来</span><span class="nav-indicator"></span>
-        </button>
-        <button class="nav-item" type="button" data-nav="now">
-          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg></span><span class="nav-label">现在</span><span class="nav-indicator"></span>
-        </button>
-        <button class="nav-item" type="button" data-nav="past">
-          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><span class="nav-label">过去</span><span class="nav-indicator"></span>
-        </button>
+        <button class="nav-item" type="button" data-nav="future" aria-label="未来">未来</button>
+        <button class="nav-item" type="button" data-nav="now" aria-label="现在">现在</button>
+        <button class="nav-item" type="button" data-nav="past" aria-label="过去">过去</button>
       </nav>
-      <div class="sidebar-bottom">
-        <button class="utility-button" id="theme-toggle" type="button"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20.5 15.5A8.5 8.5 0 0 1 8.5 3.5 8.5 8.5 0 1 0 20.5 15.5Z"/></svg></span><span class="nav-label">切换外观</span></button>
-        <button class="utility-button" id="settings-button" type="button"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19 13.5v-3l-2-.7-.7-1.7.9-1.9-2.1-2.1-1.9.9-1.7-.7-.7-2h-3l-.7 2-1.7.7-1.9-.9-2.1 2.1.9 1.9-.7 1.7-2 .7v3l2 .7.7 1.7-.9 1.9 2.1 2.1 1.9-.9 1.7.7.7 2h3l.7-2 1.7-.7 1.9.9 2.1-2.1-.9-1.9.7-1.7 2-.7Z"/></svg></span><span class="nav-label">设置</span></button>
-        <div class="sidebar-caption"><span class="status-dot"></span><span>你的长期会话</span></div>
+      <div id="chat-context-label" class="chat-context-label" hidden></div>
+      <div class="header-actions">
+        <button class="header-icon-button" id="search-open" type="button" aria-label="搜索聊天记录" title="搜索聊天记录" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg></button>
+        <button class="header-text-button" id="exploration-open" type="button" hidden>探索记录</button>
+        <button class="global-chat-button" id="global-chat-button" type="button">聊聊</button>
+        <button class="header-icon-button" id="theme-toggle" type="button" aria-label="切换深色模式" title="切换外观">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 15.5A8.5 8.5 0 0 1 8.5 3.5 8.5 8.5 0 1 0 20.5 15.5Z"/></svg>
+        </button>
+        <button class="header-icon-button" id="settings-button" type="button" aria-label="设置" title="设置">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19 13.5v-3l-2-.7-.7-1.7.9-1.9-2.1-2.1-1.9.9-1.7-.7-.7-2h-3l-.7 2-1.7.7-1.9-.9-2.1 2.1.9 1.9-.7 1.7-2 .7v3l2 .7.7 1.7-.9 1.9 2.1 2.1 1.9-.9 1.7.7.7 2h3l.7-2 1.7-.7 1.9.9 2.1-2.1-.9-1.9.7-1.7 2-.7Z"/></svg>
+        </button>
       </div>
-    </aside>
+    </header>
 
     <main class="main-panel">
-      <header class="topbar">
-        <div class="page-heading">
-          <div class="heading-line">
-            <h1>AI 好友</h1><span class="online-indicator" id="connection-indicator"></span>
-            <span class="connection-label" id="connection-label">正在连接本地智能体</span>
-          </div>
-        </div>
-        <div class="topbar-actions">
-          <button class="icon-button global-chat-button" id="global-chat-button" type="button">和 AI 聊聊</button>
-          <button class="icon-button search-button" id="search-open" type="button" aria-label="搜索聊天记录" title="搜索聊天记录"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg><span class="search-label">搜索聊天</span></button>
-          <button class="icon-button" id="exploration-open" type="button" title="人生意义探索">人生意义探索</button>
-          <button class="icon-button" id="exploration-back" type="button" hidden>返回 AI 好友</button>
-          <button class="icon-button" id="more-button" type="button" aria-label="更多信息" title="产品信息">···</button>
-        </div>
-      </header>
+      <div class="connection-warning" id="connection-warning" role="status" hidden>本地服务暂不可用</div>
+
 
       <section class="product-stage" id="product-stage" aria-live="polite"></section>
       <section class="chat-stage" id="chat-stage" aria-label="长期聊天" hidden>
@@ -58,9 +47,8 @@
         </div>
         <div class="history" id="history" aria-live="polite" aria-relevant="additions text">
           <section class="welcome" id="welcome">
-            <div class="welcome-orb" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21v-8"/><path d="M12 13C6 13 4 9 4 5c4 0 8 2 8 8Z"/><path d="M12 15c0-5 3-8 8-9 0 5-2 9-8 9Z"/></svg></div>
-            <h2>你好，很高兴认识你。</h2>
-            <p class="welcome-description">这里没有必须完成的目标，也不需要刻意表现。<br>你可以聊聊今天，也可以说说那些一直放在心里的事。</p>
+            <h2>聊聊</h2>
+            <p class="welcome-description" hidden></p>
             <div class="meaning-intro" id="meaning-intro">
               <strong>一起认识自己</strong>
               <p>通过四个阶段的深度交流，探索生活中的意义，获得专属的《个人意义设计手册》。约二三十分钟，可随时暂停或跳过。</p>
@@ -76,9 +64,9 @@
         </div>
         <form class="composer" id="chat-form">
           <div class="composer-shell">
-            <textarea id="message" rows="1" maxlength="16000" placeholder="和我聊聊你的想法、感受，或今天遇到的事…" aria-label="输入消息"></textarea>
+            <textarea id="message" rows="1" maxlength="16000" placeholder="聊聊此刻的想法…" aria-label="输入消息"></textarea>
             <div class="composer-footer">
-              <div class="composer-hint"><span class="hint-dot"></span> 不必组织好语言，想到什么都可以说</div>
+              
               <div class="composer-controls">
                 <span class="char-count" id="char-count">0 / 16000</span>
                 <button class="stop-button" id="stop-button" type="button" hidden>停止回复</button>
@@ -86,7 +74,7 @@
               </div>
             </div>
           </div>
-          <div class="privacy-hint">对话保存在本地；生成回复时，相关内容会发送至你配置的模型服务。</div>
+          
         </form>
       </section>
       <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -117,6 +105,7 @@
       <div class="search-results" id="exploration-list" aria-live="polite"></div>
     </div>
   </dialog>
+  <dialog class="search-dialog" id="settings-dialog"><div class="search-panel"><div class="dialog-heading"><h2>设置</h2><button class="dialog-close" id="settings-close" type="button" aria-label="关闭">×</button></div><h3>隐私与数据</h3><p>对话保存在本地；生成回复时，相关内容会发送至你配置的模型服务。</p></div></dialog>
   <script type="module" src="/app.js"></script>
   <script type="module" src="/product.js"></script>
 </body>
