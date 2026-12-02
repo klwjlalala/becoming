@@ -2,7 +2,8 @@ const $ = id => document.getElementById(id);
 const welcomeNode = $('welcome');
 const explorationId=new URLSearchParams(location.search).get('exploration');
 const explorationPath=path=>explorationId?path+(path.includes('?')?'&':'?')+'exploration='+encodeURIComponent(explorationId):path;
-const goExploration=(id,start=false)=>{location.href='/?exploration='+encodeURIComponent(id)+(start?'#start':'');};
+const goExploration=(id,start=false)=>{if(!explorationId)sessionStorage.setItem('becoming-exploration-return',document.documentElement.dataset.space==='chat'?'chat':(localStorage.getItem('becoming-section')||'future'));location.href='/?exploration='+encodeURIComponent(id)+(start?'#start':'');};
+const returnFromExploration=()=>{const section=sessionStorage.getItem('becoming-exploration-return');location.href=section&&section!=='chat'?'/?section='+encodeURIComponent(section):'/?chat=1';};
 const MEANING_START='开始人生意义探索';
 const state = {turns:[],before:null,hasMore:false,pendingGrowth:null,busy:false,controller:null,demo:false};
 
@@ -214,6 +215,13 @@ function renderContentBlocks(container,blocks=[]){
     }
   }
 }
+function withoutImageLinks(text,blocks){
+  const ids=new Set(blocks.filter(b=>b?.type==='image'&&typeof b.asset_id==='string').map(b=>b.asset_id));
+  return text.replace(/!\[[^\]]*\]\(asset:\/\/([^)]+)\)/g,(all,id)=>ids.has(id)?'':all).trim();
+}
+function plainSnippet(text){
+  return String(text||'').replace(/!\[[^\]]*\]\([^)]+\)/g,'').replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').replace(/(\*\*|__|~~|`)/g,'').replace(/(^|\n)\s*#{1,6}\s+/g,'$1').replace(/\s+/g,' ').trim();
+}
 function renderAssistantContent(container,text,blocks=[]){
   const placed=[],trailing=[];
   for(const block of blocks){
@@ -228,11 +236,11 @@ function renderAssistantContent(container,text,blocks=[]){
   let cursor=0;
   for(const block of placed){
     const segment=text.slice(cursor,block.text_offset).trim();
-    if(segment)container.append(renderMarkdown(segment));
+    const clean=withoutImageLinks(segment,blocks);if(clean)container.append(renderMarkdown(clean));
     renderContentBlocks(container,[block]);cursor=block.text_offset;
   }
   const rest=text.slice(cursor).trim();
-  if(rest)container.append(renderMarkdown(rest));
+  const clean=withoutImageLinks(rest,blocks);if(clean)container.append(renderMarkdown(clean));
   renderContentBlocks(container,trailing);
 }
 function createMessage(role,text,turnId=null,createdAt=null,contentBlocks=[]){
@@ -440,6 +448,7 @@ function setTheme(theme){
   if(button){
     const label=theme==='dark'?'切换浅色模式':'切换深色模式';
     button.setAttribute('aria-label',label);button.title=label;
+    button.querySelector('svg').innerHTML=theme==='dark'?'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>':'<path d="M20.5 15.5A8.5 8.5 0 0 1 8.5 3.5 8.5 8.5 0 1 0 20.5 15.5Z"/>';
   }
 }
 function showDemo(){
@@ -500,7 +509,7 @@ async function updateStatus(){
     await api('/api/status');
     if(warning)warning.hidden=true;
   }catch{
-    if(warning){warning.textContent='模型服务暂不可用';warning.hidden=false;}
+    if(warning){warning.textContent='本地服务暂不可用';warning.hidden=false;}
   }
 }
 async function searchHistory(){
@@ -517,7 +526,7 @@ async function searchHistory(){
       const button=document.createElement('button');button.type='button';button.className='search-result';
       const snippet=document.createElement('span');snippet.className='search-result-snippet';
       const query=q.toLocaleLowerCase(),text=(result.user||'').toLocaleLowerCase().includes(query)?result.user:result.assistant;
-      snippet.textContent=text.length>150?text.slice(0,150)+'…':text;
+      const plain=plainSnippet(text);snippet.textContent=plain.length>150?plain.slice(0,150)+'…':plain;
       const meta=document.createElement('small');meta.textContent=dateLabel(result.created_at)+' · '+formatTime(result.created_at);
       button.append(snippet,meta);
       button.addEventListener('click',async()=>{
@@ -554,11 +563,11 @@ async function newExploration(){
 $('exploration-open').addEventListener('click',openExplorations);
 $('exploration-close').addEventListener('click',()=>$('exploration-dialog').close());
 $('exploration-new').addEventListener('click',newExploration);
-$('exploration-back').addEventListener('click',()=>{if(state.busy){toast('请先停止当前回复');return;}location.href='/?chat=1';});
+$('exploration-back').addEventListener('click',()=>{if(state.busy){toast('请先停止当前回复');return;}returnFromExploration();});
 $('meaning-first').addEventListener('click',()=>explorationId?sendMessage(MEANING_START):newExploration());
-$('meaning-skip').addEventListener('click',()=>{if(explorationId){location.href='/?chat=1';return;}localStorage.setItem('becoming-meaning-intro-skipped','1');$('meaning-intro').hidden=true;$('message').focus();});
+$('meaning-skip').addEventListener('click',()=>{if(explorationId){returnFromExploration();return;}localStorage.setItem('becoming-meaning-intro-skipped','1');$('meaning-intro').hidden=true;$('message').focus();});
 if(explorationId){
-  document.querySelector('.heading-line h1').textContent='人生意义探索';
+  $('chat-context-label').textContent='人生意义探索';
   $('exploration-back').hidden=false;
   welcomeNode.querySelector('h2').textContent='开始这一次探索';
   welcomeNode.querySelector('.welcome-description').textContent='从日常生活出发，慢慢认识自己。你可以随时暂停，返回聊聊。';
@@ -587,7 +596,10 @@ document.querySelectorAll('[data-nav]').forEach(button=>button.addEventListener(
   window.dispatchEvent(new CustomEvent('becoming:navigate',{detail:{section:button.dataset.nav}}));
 }));
 $('global-chat-button').addEventListener('click',()=>window.dispatchEvent(new CustomEvent('becoming:toggle-chat')));
-$('settings-button').addEventListener('click',()=>toast('设置页面将在后续阶段开放'));
+$('settings-button').addEventListener('click',()=>$('settings-dialog').showModal());
+$('settings-close').addEventListener('click',()=>$('settings-dialog').close());
+window.addEventListener('becoming:return-exploration',()=>{if(state.busy){toast('请先停止当前回复');return;}returnFromExploration();});
+window.addEventListener('becoming:start-exploration',()=>void newExploration());
 
 $('theme-toggle').addEventListener('click',()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark'));
 setTheme(localStorage.getItem('becoming-theme')||'light');
