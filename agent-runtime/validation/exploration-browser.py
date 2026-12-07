@@ -252,7 +252,7 @@ def run_product_case(browser, base):
         page.locator("#quiet-message").press("Enter")
         expect(page.locator("#chat-stage")).to_be_visible()
         expect(page.locator("#message")).to_have_value("这是一个新想法")
-        expect(page.locator(".message-row.user .message-bubble")).not_to_contain_text("分析我最近的学习、修炼和目标推进情况")
+        expect(page.locator(".message-row.user .message-bubble")).to_have_count(0)
         page.locator("#chat-return").click()
         expect(page.locator(".porch h1")).to_have_text("过去")
         page.reload()
