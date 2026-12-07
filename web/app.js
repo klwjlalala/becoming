@@ -598,6 +598,15 @@ document.querySelectorAll('[data-nav]').forEach(button=>button.addEventListener(
 $('global-chat-button').addEventListener('click',()=>window.dispatchEvent(new CustomEvent('becoming:toggle-chat')));
 $('settings-button').addEventListener('click',()=>$('settings-dialog').showModal());
 $('settings-close').addEventListener('click',()=>$('settings-dialog').close());
+$('record-edit-close').addEventListener('click',()=>$('record-edit-dialog').close());
+for(const dialog of document.querySelectorAll('dialog.search-dialog')){
+  let outside=false;
+  dialog.addEventListener('pointerdown',event=>{outside=event.target===dialog;});
+  dialog.addEventListener('click',event=>{if(outside&&event.target===dialog)dialog.close();outside=false;});
+}
+window.addEventListener('becoming:chat-visible',()=>{
+  requestAnimationFrame(()=>{$('history').scrollTop=$('history').scrollHeight;resizeComposer();});
+});
 window.addEventListener('becoming:return-exploration',()=>{if(state.busy){toast('请先停止当前回复');return;}returnFromExploration();});
 window.addEventListener('becoming:start-exploration',()=>void newExploration());
 
