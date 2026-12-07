@@ -42,3 +42,24 @@ test('invalid supersede relation leaves prior version intact and next attempt ge
  p.operations[0].prior_evidence=[];raw=JSON.stringify(p);await u.processTurn(next.id);
  assert.ok(sys.includes('上次支持/反证关系不合法'));assert.equal(calls,3);assert.equal(u.current(c.id).version,2);assert.equal(u.history(c.id)[0].evidence[0].id,oldId);assert.equal(u.history(c.id)[1].evidence.length,1);s.close();
 });
+
+test('user review records exact revised statement, rejects stale versions and removes only the chosen claim',async()=>{
+ const store=new Store(':memory:'),u=new PersonalUnderstanding(store,{complete:async()=>JSON.stringify(proposal('我希望自由支配时间'))});
+ const t=store.append('我希望自由支配时间','好的');await u.processTurn(t.id);
+ const original=u.list()[0];assert.ok(original);
+ const confirmed=u.userReview(original.id,{version:1,action:'confirm'});assert.equal(confirmed.user_validation,'confirmed');
+ assert.throws(()=>u.userReview(original.id,{version:1,action:'delete'}),/Claim changed/);
+ const edited=u.userReview(original.id,{version:2,action:'revise',content:'我重视自主选择工作方式'});
+ assert.equal(edited.version,3);assert.equal(edited.basis,'explicit_statement');assert.equal(edited.content,'我重视自主选择工作方式');
+ assert.equal(u.evidence(edited.version_id)[0].quote,edited.content);
+ assert.equal(u.evidence(edited.version_id).length,1);
+ assert.equal(store.history(1,'workspace:self:edits')[0].user,edited.content);
+ assert.equal(u.userReview(original.id,{version:3,action:'delete'}),null);
+ assert.equal(u.list().length,0);assert.equal(store.history()[0].id,t.id);
+ store.close();
+});
+test('user rejection removes claim from active understanding without deleting its source',async()=>{
+ const store=new Store(':memory:'),u=new PersonalUnderstanding(store,{complete:async()=>JSON.stringify(proposal('我喜欢阅读'))});
+ const t=store.append('我喜欢阅读','好的');await u.processTurn(t.id);const c=u.list()[0];
+ const result=u.userReview(c.id,{version:c.version,action:'reject'});assert.equal(result.user_validation,'rejected');assert.equal(u.list().length,0);assert.ok(store.turn(t.id));store.close();
+});
