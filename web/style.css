@@ -676,3 +676,20 @@ html,body,.app-shell{background:var(--ground)}
 .workbench .inline-form input,.workbench .stack-form textarea{background:transparent;border:0;border-bottom:1px solid var(--line);border-radius:0;color:var(--ink);font-size:14px}
 .workbench .empty-inline{border:0;background:none;color:var(--muted)}
 @media (hover:none){.goal-arrow,.row-arrow{opacity:.6}}
+
+/* #28 daily-use refinement: dedicated scroll region and always-visible chat entry */
+.porch{height:100%;min-height:0;margin:0 auto;padding:clamp(24px,5vh,70px) 0 10px;overflow:hidden}
+.porch-grid{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;align-items:start}
+.porch-list{min-width:0}
+.porch-focus{position:sticky;top:0;min-height:min(100%,390px)}
+.quiet-input{flex:0 0 auto;margin:18px auto 0;background:var(--surface);max-width:100%}
+.first-run-intro{flex:0 0 auto}
+.workbench .goal-detail-header select{background:transparent;border:0;border-bottom:1px solid var(--line);border-radius:0;color:var(--ink);min-width:100px}
+.workbench-footer{margin-top:24px;border-top:1px solid var(--line);padding-top:16px;display:flex;justify-content:flex-end}
+.record-controls{display:flex;gap:6px;flex-shrink:0}
+.record-controls .text-button{padding:4px 2px;font-size:12px}
+.record-row .action-check{min-width:0;flex:1;overflow-wrap:anywhere}
+.save-indicator{font-size:12px;color:var(--muted);text-align:right;margin-top:-12px}
+#record-edit-text{width:100%;box-sizing:border-box;resize:vertical;padding:12px;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:8px;font:inherit;margin-bottom:16px}
+#practice-hint{font-size:12px;color:var(--muted)}
+@media(max-width:760px){.porch{padding:22px 0 6px}.porch-grid{display:block}.porch-focus{position:static;min-height:0;margin-top:24px}.quiet-input{margin:12px auto 0}.first-run-intro{max-height:42%;overflow:auto}.record-row{flex-wrap:wrap}.record-controls{margin-left:auto}}
