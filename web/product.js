@@ -97,6 +97,7 @@ function openChat(prompt='',send=false,context=null,label=''){
     $('message').value=prompt;$('message').dispatchEvent(new Event('input',{bubbles:true}));
   }
   $('message').focus();
+  window.dispatchEvent(new Event('becoming:chat-visible'));
 }
 function closeChat(){
   if(new URLSearchParams(location.search).has('exploration')){window.dispatchEvent(new Event('becoming:return-exploration'));return;}
@@ -105,7 +106,8 @@ function closeChat(){
 function showSection(section){
   if(!Object.hasOwn(labels,section))section='future';
   if(new URLSearchParams(location.search).has('exploration')){location.href='/?section='+encodeURIComponent(section);return;}
-  state.section=section;state.selectedGoal=null;state.selectedLearning=null;state.selfOpen=false;
+  state.section=section;state.selectedGoal=null;state.selectedLearning=null;state.selfOpen=false;state.returnTo=null;
+  const url=new URL(location.href);url.searchParams.set('section',section);url.searchParams.delete('chat');history.replaceState(null,'',url.pathname+url.search+url.hash);
   localStorage.setItem('becoming-section',section);
   setChat(false);
   if(section==='future')renderFuture();
@@ -117,9 +119,15 @@ function quietInput(){
   return '<form class="quiet-input" id="quiet-form"><span class="quiet-dot" aria-hidden="true"></span><input id="quiet-message" maxlength="16000" aria-label="聊聊此刻的想法" placeholder="聊聊此刻的想法…" autocomplete="off"><button type="submit" aria-label="进入聊聊">↑</button></form>';
 }
 function bindPorch(){
-  $('quiet-form').addEventListener('submit',event=>{event.preventDefault();openChat($('quiet-message').value.trim());});
-  $('quiet-message').addEventListener('focus',()=>openChat($('quiet-message').value));
+  $('quiet-form').addEventListener('submit',event=>{event.preventDefault();const input=$('quiet-message'),text=input.value.trim();input.value='';openChat(text);});
+  stage.querySelectorAll('.quick-create').forEach(form=>form.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();cancelCreate(form);}}));
 }
+function cancelCreate(form){
+  if(!form||form.querySelector('[type=submit]').disabled)return;
+  form.reset();form.hidden=true;const trigger=form.previousElementSibling;trigger.hidden=false;trigger.focus();
+}
+function backTo(fallback){showSection(state.returnTo||fallback);}
+function backLabel(fallback){return '← 返回'+labels[state.returnTo||fallback];}
 function intro(){
   return state.firstRunIntro?'<section class="first-run-intro"><div class="first-run-copy"><h2>成为更好的自己</h2><p>梳理人生方向、学习、实践、回顾，也可以随时聊聊。对话保存在本地；生成回复时，相关内容会发送至你配置的模型服务。</p></div><div class="first-run-actions"><button class="first-run-primary" data-action="first-run-explore" type="button">探索人生意义</button><button class="first-run-secondary" data-action="first-run-chat" type="button">自由聊聊</button><button class="first-run-dismiss" data-action="first-run-dismiss" type="button">先看看空间</button></div></section>':'';
 }
@@ -129,7 +137,7 @@ function statusLabel(status){
 }
 function renderFuture(){
   stage.innerHTML=`<div class="porch">${intro()}<div class="porch-grid"><section class="porch-list"><h1>未来</h1><div id="goal-list" class="goal-list"><p class="empty-inline">读取中…</p></div>
-    <button class="new-link" data-action="new-goal" type="button">+ 新目标</button><form id="goal-create-form" class="quick-create" hidden><input id="goal-text" name="text" maxlength="2000" required placeholder="目标名称" aria-label="目标名称"><button type="submit">创建</button></form></section>
+    <button class="new-link" data-action="new-goal" type="button">+ 新目标</button><form id="goal-create-form" class="quick-create" hidden><input id="goal-text" name="text" maxlength="2000" required placeholder="目标名称" aria-label="目标名称"><button type="submit">创建</button><button type="button" data-action="cancel-create">取消</button></form></section>
     <section class="porch-focus"><button class="meaning-ring" data-action="meaning" type="button" aria-label="人生意义：开始或继续探索"><span class="ring-inner">${iconSvg('compass')}</span></button><button class="focus-link" data-action="meaning" type="button">人生意义 · 继续探索 →</button><button class="focus-link secondary" data-action="self" type="button">认识自己 →</button></section></div>${quietInput()}</div>`;
   $('goal-create-form').addEventListener('submit',createGoal);bindPorch();loadGoals();
 }
@@ -156,16 +164,16 @@ async function createGoal(event){
 async function renderGoalDetail(id){
   try{
     const data=await api('/api/goals/'+id),goal=data.goal,items=data.items||[];
-    if(state.section!=='future')return;
+    if(state.section!=='future'&&state.section!=='past')return;
     state.selectedGoal={...goal,items};state.selectedLearning=null;state.selfOpen=false;
     const actions=items.filter(item=>item.kind==='action'),reflections=items.filter(item=>item.kind==='reflection');
     stage.innerHTML=`
       <div class="product-page workbench">
-        <button class="back-link" data-action="goal-back" type="button">${iconSvg('arrowLeft')} 返回目标列表</button>
-        <section class="goal-detail-header"><div><h2>${esc(goal.text)}</h2></div><select id="goal-status" aria-label="目标状态"><option value="active" ${goal.status==='active'?'selected':''}>进行中</option><option value="paused" ${goal.status==='paused'?'selected':''}>已暂停</option><option value="completed" ${goal.status==='completed'?'selected':''}>已完成</option></select></section>
-        <div class="detail-actions"><button class="primary-button" data-action="goal-ai" type="button">聊聊这个目标</button><button class="text-button danger-text" data-action="goal-delete" type="button">删除目标</button></div>
-        <div class="workbench-columns"><section class="product-card"><div class="section-heading compact-heading"><h3>下一步</h3></div><form id="goal-action-form" class="inline-form"><input name="text" maxlength="2000" required placeholder="添加一个行动或下一步尝试"><button class="primary-button" type="submit">添加</button></form><div class="record-list">${actions.length?actions.map(item=>`<div class="record-row"><label class="action-check"><input type="checkbox" data-action="toggle-action" data-id="${item.id}" ${item.status==='done'?'checked':''}><span>${esc(item.text)}</span></label><span class="status-pill ${esc(item.status)}">${statusLabel(item.status)}</span></div>`).join(''):'<div class="empty-inline">还没有行动记录。需要时再添加即可。</div>'}</div></section>
-        <section class="product-card"><div class="section-heading compact-heading"><h3>过程记录</h3></div><form id="goal-reflection-form" class="stack-form"><textarea name="text" rows="3" maxlength="2000" required placeholder="记录一次尝试、发现或新的想法（可选）"></textarea><button class="secondary-button" type="submit">保存一条记录</button></form><div class="record-list">${reflections.length?reflections.map(item=>`<article class="reflection-row"><p>${esc(item.text)}</p><small>${dateText(item.created_at)}</small><button class="text-button danger-text" data-action="delete-item" data-id="${item.id}" type="button">删除</button></article>`).join(''):'<div class="empty-inline">还没有过程记录。</div>'}</div></section></div>
+        <div class="workbench-toolbar"><button class="back-link" data-action="goal-back" type="button">${backLabel('future')}</button><button class="focus-link" data-action="goal-ai" type="button">聊聊这个目标 →</button></div>
+        <section class="goal-detail-header"><div><h2>${esc(goal.text)}</h2><button class="text-button" data-action="edit-item" data-id="${goal.id}" type="button">编辑标题</button></div><select id="goal-status" aria-label="目标状态"><option value="active" ${goal.status==='active'?'selected':''}>进行中</option><option value="paused" ${goal.status==='paused'?'selected':''}>已暂停</option><option value="completed" ${goal.status==='completed'?'selected':''}>已完成</option></select></section>
+        <div class="workbench-columns"><section class="product-card"><div class="section-heading compact-heading"><h3>下一步</h3></div><form id="goal-action-form" class="inline-form"><input name="text" maxlength="2000" required placeholder="添加一个行动或下一步尝试"><button class="primary-button" type="submit">添加</button></form><div class="record-list">${actions.length?actions.map(item=>`<div class="record-row"><label class="action-check"><input type="checkbox" data-action="toggle-action" data-id="${item.id}" ${item.status==='done'?'checked':''}><span>${esc(item.text)}</span></label><span class="status-pill ${esc(item.status)}">${statusLabel(item.status)}</span><span class="record-controls"><button class="text-button" data-action="edit-item" data-id="${item.id}" type="button">编辑</button><button class="text-button danger-text" data-action="delete-item" data-id="${item.id}" type="button">删除</button></span></div>`).join(''):'<div class="empty-inline">还没有行动记录。需要时再添加即可。</div>'}</div></section>
+        <section class="product-card"><div class="section-heading compact-heading"><h3>过程记录</h3></div><form id="goal-reflection-form" class="stack-form"><textarea name="text" rows="3" maxlength="2000" required placeholder="记录一次尝试、发现或新的想法（可选）"></textarea><button class="secondary-button" type="submit">保存一条记录</button></form><div class="record-list">${reflections.length?reflections.map(item=>`<article class="reflection-row"><p>${esc(item.text)}</p><small>${dateText(item.created_at)}</small><button class="text-button" data-action="edit-item" data-id="${item.id}" type="button">编辑</button><button class="text-button danger-text" data-action="delete-item" data-id="${item.id}" type="button">删除</button></article>`).join(''):'<div class="empty-inline">还没有过程记录。</div>'}</div></section></div>
+        <div class="workbench-footer"><button class="text-button danger-text" data-action="goal-delete" type="button">删除目标</button></div>
       </div>`;
     $('goal-action-form').addEventListener('submit',event=>addGoalChild(event,state.selectedGoal.id,'actions'));
     $('goal-reflection-form').addEventListener('submit',event=>addGoalChild(event,state.selectedGoal.id,'reflections'));
@@ -183,8 +191,14 @@ async function addGoalChild(event,id,kind){
 }
 async function deleteGoal(id){
   if(!confirm('确定删除这个目标及其行动和记录吗？此操作无法撤销。'))return;
-  try{await api('/api/goals/items/'+id,{method:'DELETE'});toast('目标已删除');showSection('future');}
+  try{await api('/api/goals/items/'+id,{method:'DELETE'});toast('目标已删除');backTo('future');}
   catch(error){toast(error.message);}
+}
+function editGoalItem(id){
+  const goal=state.selectedGoal,item=goal?.id===id?goal:goal?.items.find(i=>i.id===id);if(!item)return;
+  const dialog=$('record-edit-dialog'),form=$('record-edit-form'),input=$('record-edit-text');
+  input.value=item.text;dialog.showModal();input.focus();
+  form.onsubmit=async event=>{event.preventDefault();const text=input.value.trim();if(!text)return;const submit=form.querySelector('[type=submit]');submit.disabled=true;try{await api('/api/goals/items/'+id,{method:'PATCH',body:json({text})});dialog.close();if(state.selectedGoal?.id===goal.id)await renderGoalDetail(goal.id);}catch(error){toast(error.message);}finally{submit.disabled=false;}};
 }
 async function deleteGoalItem(id){
   if(!confirm('确定删除这条记录吗？'))return;
@@ -193,7 +207,7 @@ async function deleteGoalItem(id){
 }
 
 function renderNow(){
-  stage.innerHTML=`<div class="porch"><div class="porch-grid"><section class="porch-list"><h1>现在</h1><div id="learning-list" class="learning-list"><p class="empty-inline">读取中…</p></div><button class="new-link" data-action="new-learning" type="button">+ 新学习主题</button><form id="learning-create-form" class="quick-create" hidden><input id="learning-topic" name="topic" maxlength="160" required placeholder="学习主题" aria-label="学习主题"><button type="submit">创建</button></form></section>
+  stage.innerHTML=`<div class="porch"><div class="porch-grid"><section class="porch-list"><h1>现在</h1><div id="learning-list" class="learning-list"><p class="empty-inline">读取中…</p></div><button class="new-link" data-action="new-learning" type="button">+ 新学习主题</button><form id="learning-create-form" class="quick-create" hidden><input id="learning-topic" name="topic" maxlength="160" required placeholder="学习主题" aria-label="学习主题"><button type="submit">创建</button><button type="button" data-action="cancel-create">取消</button></form></section>
     <section class="porch-focus practice-focus"><div class="practice-modes" role="group" aria-label="练习方式"><button data-action="practice-mode" data-mode="breathing" aria-pressed="true" type="button">呼吸觉察</button><button data-action="practice-mode" data-mode="focus" aria-pressed="false" type="button">安静专注</button></div><div class="breath-orb" id="breath-orb"><span id="breath-phase">准备</span><div class="practice-clock" id="practice-clock">03:00</div></div><div class="practice-controls"><label for="practice-duration">时长</label><select id="practice-duration"><option value="60">1 分钟</option><option value="180" selected>3 分钟</option><option value="300">5 分钟</option><option value="600">10 分钟</option></select></div><div class="practice-actions"><button class="primary-button" id="practice-start" data-action="practice-start" type="button">开始练习</button><button class="secondary-button" id="practice-finish" data-action="practice-finish" type="button" hidden>结束</button><button class="text-button" id="practice-save" data-action="practice-save" type="button" hidden>记入过去</button><button class="text-button" id="practice-cancel" data-action="practice-cancel" type="button" hidden>不保存</button></div><div id="practice-hint" hidden></div></section></div>${quietInput()}</div>`;
   $('learning-create-form').addEventListener('submit',createLearning);bindPorch();loadLearning();syncPracticeUI();
 }
@@ -213,7 +227,7 @@ async function loadLearning(){
 function renderLearningDetail(id){
   const record=state.learning.find(item=>item.id===id);if(!record)return;
   state.selectedLearning=record;state.selectedGoal=null;state.selfOpen=false;
-  stage.innerHTML=`<div class="product-page workbench learning-workbench"><div class="workbench-toolbar"><button class="back-link" data-action="learning-back" type="button">← 返回现在</button><button class="focus-link" data-action="continue-learning" data-id="${esc(id)}" type="button">和 AI 一起学 →</button></div><h1>${esc(record.topic)}</h1><form class="learning-update-form" data-id="${esc(id)}"><label>学习状态 <select name="status"><option value="active" ${record.status==='active'?'selected':''}>进行中</option><option value="paused" ${record.status==='paused'?'selected':''}>暂停</option><option value="completed" ${record.status==='completed'?'selected':''}>已告一段落</option></select></label><label>学习意图<input name="intention" maxlength="1000" value="${esc(record.intention||'')}" placeholder="想学到什么程度？"></label><label>个人笔记<textarea name="notes" rows="12" maxlength="4000" placeholder="写下自己的理解…">${esc(record.notes||'')}</textarea></label><button class="secondary-button" type="submit">保存笔记</button><span id="learning-save-state" role="status"></span></form></div>`;
+  stage.innerHTML=`<div class="product-page workbench learning-workbench"><div class="workbench-toolbar"><button class="back-link" data-action="learning-back" type="button">${backLabel('now')}</button><button class="focus-link" data-action="continue-learning" data-id="${esc(id)}" type="button">探讨这个主题 →</button></div><h1>${esc(record.topic)}</h1><div class="save-indicator" id="learning-save-state" role="status">已保存</div><form class="learning-update-form" data-id="${esc(id)}"><label>学习状态 <select name="status"><option value="active" ${record.status==='active'?'selected':''}>进行中</option><option value="paused" ${record.status==='paused'?'selected':''}>暂停</option><option value="completed" ${record.status==='completed'?'selected':''}>已告一段落</option></select></label><label>学习意图<input name="intention" maxlength="1000" value="${esc(record.intention||'')}" placeholder="想学到什么程度？"></label><label>个人笔记<textarea name="notes" rows="12" maxlength="4000" placeholder="写下自己的理解…">${esc(record.notes||'')}</textarea></label></form><div class="workbench-footer"><button class="text-button danger-text" data-action="learning-delete" type="button">删除学习主题</button></div></div>`;
   const form=stage.querySelector('.learning-update-form');form.addEventListener('submit',event=>{event.preventDefault();void saveLearning(form);});
   form.addEventListener('input',()=>{clearTimeout(form.saveTimer);$('learning-save-state').textContent='待保存';form.saveTimer=setTimeout(()=>void saveLearning(form),700);});
 }
@@ -223,7 +237,11 @@ function saveLearning(form){
   const id=form.dataset.id,patch={notes:form.elements.notes.value,intention:form.elements.intention.value,status:form.elements.status.value};
   const run=async()=>{const previous=state.learning.find(item=>item.id===id);if(previous&&Object.keys(patch).every(k=>patch[k]===previous[k])){if(form.isConnected&&$('learning-save-state'))$('learning-save-state').textContent='已保存';return previous;}const {record}=await api('/api/learning/'+encodeURIComponent(id),{method:'PATCH',body:json(patch)});state.learning=state.learning.map(item=>item.id===id?record:item);if(state.selectedLearning?.id===id)state.selectedLearning=record;if(form.isConnected&&$('learning-save-state'))$('learning-save-state').textContent='已保存';return record;};
   const next=learningSave.catch(()=>{}).then(run);learningSave=next;
-  return next.catch(error=>{toast(error.message);return null;});
+  return next.catch(error=>{if(form.isConnected&&$('learning-save-state'))$('learning-save-state').textContent='保存失败，请重试';toast(error.message);return null;});
+}
+async function deleteLearning(){
+  const record=state.selectedLearning,form=stage.querySelector('.learning-update-form');if(!record||!form||!confirm('确定删除这个学习主题及笔记吗？此操作无法撤销。'))return;
+  clearTimeout(form.saveTimer);try{await learningSave.catch(()=>{});await api('/api/learning/'+encodeURIComponent(record.id),{method:'DELETE'});toast('学习主题已删除');backTo('now');}catch(error){toast(error.message);}
 }
 async function continueLearning(id){
   const form=stage.querySelector('.learning-update-form');const record=form?await saveLearning(form):state.learning.find(item=>item.id===id);if(!record)return;
@@ -278,6 +296,7 @@ function syncPracticeUI(){
     $('practice-duration').replaceChildren(...durations.map(n=>{const opt=document.createElement('option');opt.value=n;opt.textContent=n/60+' 分钟';opt.selected=n===p.duration;return opt;}));
     stage.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===p.mode)));
   }
+  const hint=$('practice-hint');hint.hidden=!(p&&!p.running&&!p.completed);hint.textContent=hint.hidden?'':'练习时长不足 1 秒，未生成记录';
   $('practice-duration').disabled=!!p;stage.querySelectorAll('[data-mode]').forEach(b=>b.disabled=!!p);
   $('practice-start').hidden=!!p;$('practice-finish').hidden=!p?.running;$('practice-save').hidden=!p||p.running||!p.completed;$('practice-cancel').hidden=!p||p.running;
   if(!p||!p.running){$('breath-orb').classList.remove('inhale','exhale');$('breath-phase').textContent=p?'练习结束':'准备';$('practice-clock').textContent=clock(p?p.duration-p.completed:Number($('practice-duration').value));}
@@ -296,7 +315,7 @@ function renderTimeline(filter='全部'){
   for(const item of data.meaning_explorations||[])moments.push({at:item.updated_at||item.created_at,kind:'探索',title:'人生意义探索',text:'',action:'history-exploration',id:item.id});
   moments.sort((a,b)=>dateValue(b.at)-dateValue(a.at));
   const visible=moments.filter(item=>filter==='全部'||item.kind===filter);
-  target.innerHTML=visible.length?visible.map(item=>`<article class="timeline-entry"><time>${dateText(item.at)} ${dateValue(item.at)?new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit'}).format(new Date(dateValue(item.at))):''}</time>${item.action?'<button class="timeline-title" data-action="'+item.action+'" data-id="'+esc(item.id)+'" type="button">'+esc(item.title)+' →</button>':'<strong>'+esc(item.title)+'</strong>'}${item.text?'<p>'+esc(item.text)+'</p>':''}</article>`).join(''):'<p class="empty-inline">暂无记录</p>';
+  target.innerHTML=visible.length?visible.map(item=>`<article class="timeline-entry"><time>${dateText(item.at)} ${dateValue(item.at)?new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit'}).format(new Date(dateValue(item.at))):''} · ${esc(item.kind)}</time>${item.action?'<button class="timeline-title" data-action="'+item.action+'" data-id="'+esc(item.id)+'" type="button">'+esc(item.title)+' →</button>':'<strong>'+esc(item.title)+'</strong>'}${item.text?'<p>'+esc(item.text)+'</p>':''}</article>`).join(''):'<p class="empty-inline">暂无记录</p>';
 }
 async function renderPast(){
   stage.innerHTML=`<div class="porch"><div class="porch-grid"><section class="porch-list"><h1>过去</h1><div class="timeline-filters" role="group" aria-label="记录筛选">${['全部','学习','目标','探索','修炼'].map((item,i)=>'<button type="button" data-action="filter-past" data-filter="'+item+'" aria-pressed="'+(i===0)+'">'+item+'</button>').join('')}</div><div id="past-timeline" class="history-timeline"><p class="empty-inline">读取中…</p></div></section><section class="porch-focus history-focus"><h2>历史回看</h2><form id="past-analysis-form" class="stack-form"><textarea id="past-analysis-question" rows="4" maxlength="1000" aria-label="历史回看问题" placeholder="想回看什么？"></textarea><button class="primary-button" type="submit">分析线索 →</button></form></section></div>${quietInput()}</div>`;
@@ -314,6 +333,7 @@ async function analyzePast(event){
       goals:(data.goals||[]).slice(0,4).map(({text,status,created_at,updated_at,entries})=>({text:(text||'').slice(0,240),status,created_at,updated_at,entries:(entries||[]).slice(0,3).map(({kind,text,status,created_at})=>({kind,text:(text||'').slice(0,220),status,created_at}))})),
       meaning_explorations:(data.meaning_explorations||[]).slice(0,8).map(({created_at,turn_count})=>({created_at,turn_count}))
     };
+    $('past-analysis-question').value='';
     openChat(question,true,{instruction:'请结合用户主动保存的历史记录分析当前问题。区分明确事实与推测；不要按记录数量评分，不要把缺少记录解释为没有发生，也不要为了得出成长结论而过度解读。证据不足时直接说明。',data:history},'历史回看');
   }catch(error){toast(error.message);}
 }
@@ -326,15 +346,18 @@ stage.addEventListener('click',event=>{
   else if(action==='first-run-dismiss'){completeFirstRun();button.closest('.first-run-intro')?.remove();}
   else if(action==='meaning')$('exploration-open').click();
   else if(action==='new-goal'||action==='new-learning'){const form=$(action==='new-goal'?'goal-create-form':'learning-create-form');form.hidden=false;button.hidden=true;form.querySelector('input').focus();}
+  else if(action==='cancel-create')cancelCreate(button.closest('form'));
   else if(action==='self')renderSelf();
   else if(action==='open-learning')renderLearningDetail(button.dataset.id);
-  else if(action==='learning-back'){const form=stage.querySelector('.learning-update-form');if(form)void saveLearning(form).then(record=>{if(record)showSection('now');});else showSection('now');}
+  else if(action==='learning-back'){const form=stage.querySelector('.learning-update-form');if(form)void saveLearning(form).then(record=>{if(record)backTo('now');});else backTo('now');}
   else if(action==='filter-past'){stage.querySelectorAll('[data-filter]').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));renderTimeline(button.dataset.filter);}
-  else if(action==='history-goal'){showSection('future');void renderGoalDetail(id);}
-  else if(action==='history-learning'){const record=state.past?.learning_records?.find(r=>r.id===button.dataset.id);if(record){state.section='now';localStorage.setItem('becoming-section','now');setChat(false);state.learning=[record];renderLearningDetail(record.id);}}
+  else if(action==='history-goal'){state.returnTo='past';void renderGoalDetail(id);}
+  else if(action==='history-learning'){const record=state.past?.learning_records?.find(r=>r.id===button.dataset.id);if(record){state.returnTo='past';state.learning=[record];renderLearningDetail(record.id);}}
   else if(action==='history-exploration'){sessionStorage.setItem('becoming-exploration-return','past');location.href='/?exploration='+encodeURIComponent(button.dataset.id);}
   else if(action==='open-goal')renderGoalDetail(id);
-  else if(action==='goal-back')showSection('future');
+  else if(action==='goal-back')backTo('future');
+  else if(action==='edit-item')editGoalItem(id);
+  else if(action==='learning-delete')void deleteLearning();
   else if(action==='goal-ai'&&state.selectedGoal)openChat('我想和你聊聊这个目标：'+state.selectedGoal.text,true,{instruction:'请结合你对用户的长期了解，先讨论目标背后的真实期待、现实约束和可行路径。不要默认生成严格任务清单，先交流，等用户需要时再规划。',data:{goal:state.selectedGoal.text,status:state.selectedGoal.status,items:(state.selectedGoal.items||[]).map(({kind,text,status})=>({kind,text:String(text||'').slice(0,500),status})).slice(0,16)}},state.selectedGoal.text);
   else if(action==='goal-delete'&&state.selectedGoal)deleteGoal(state.selectedGoal.id);
   else if(action==='delete-item')deleteGoalItem(id);
