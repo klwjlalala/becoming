@@ -141,8 +141,81 @@ function statusLabel(status){
 function renderFuture(){
   stage.innerHTML=`<div class="porch">${intro()}<div class="porch-grid"><section class="porch-list"><h1>未来</h1><div id="goal-list" class="goal-list"><p class="empty-inline">读取中…</p></div>
     <button class="new-link" data-action="new-goal" type="button">+ 新目标</button><form id="goal-create-form" class="quick-create" hidden><input id="goal-text" name="text" maxlength="2000" required placeholder="目标名称" aria-label="目标名称"><button type="submit">创建</button><button type="button" data-action="cancel-create">取消</button></form></section>
-    <section class="porch-focus"><button class="meaning-ring" data-action="meaning" type="button" aria-label="人生意义：开始或继续探索"><span class="ring-inner">${iconSvg('compass')}</span></button><button class="focus-link" data-action="meaning" type="button">人生意义 · 继续探索 →</button><button class="focus-link secondary" data-action="self" type="button">认识自己 →</button></section></div>${quietInput()}</div>`;
-  $('goal-create-form').addEventListener('submit',createGoal);bindPorch();loadGoals();
+    <section class="porch-focus"><div id="life-compass" class="life-compass"><p class="empty-inline">读取生命罗盘…</p></div><button class="focus-link" data-action="meaning" type="button">人生意义 · 继续探索 →</button><button class="focus-link secondary" data-action="self" type="button">认识自己 →</button></section></div>${quietInput()}</div>`;
+  $('goal-create-form').addEventListener('submit',createGoal);bindPorch();loadGoals();void loadCompass();
+}
+const compassLevels=['少量','适中','较多','重心'];
+let compassSelected=1,compassDraft=null;
+function compassPoint(i,ratio=1){
+  const angle=-Math.PI/2+i*2*Math.PI/5;
+  return [180+103*ratio*Math.cos(angle),136+103*ratio*Math.sin(angle)];
+}
+function compassPoints(ratio){return Array.from({length:5},(_,i)=>compassPoint(i,ratio).join(',')).join(' ');}
+function compassLayer(dimensions,key){
+  const points=dimensions.map((d,i)=>d[key]===null?null:compassPoint(i,(compassLevels.indexOf(d[key])+1)/4));
+  const css=key==='aspiration'?'compass-aspiration':'compass-current';
+  const lines=points.every(Boolean)?'<polygon class="'+css+'" points="'+points.map(p=>p.join(',')).join(' ')+'"/>':points.map((p,i)=>p&&points[(i+1)%5]?'<line class="'+css+'" x1="'+p[0]+'" y1="'+p[1]+'" x2="'+points[(i+1)%5][0]+'" y2="'+points[(i+1)%5][1]+'"/>':'').join('');
+  return lines+points.map(p=>p?'<circle class="'+css+' compass-dot" cx="'+p[0]+'" cy="'+p[1]+'" r="3.5"/>':'').join('');
+}
+function renderCompassChart(){
+  const target=$('compass-chart');if(!target||!compassDraft)return;
+  const dims=compassDraft;
+  target.innerHTML='<svg viewBox="0 0 360 272" role="img" aria-label="生命罗盘：自己定义的投入与向往，不是成长评分">'+
+    [0.25,0.5,0.75,1].map(r=>'<polygon class="compass-grid" points="'+compassPoints(r)+'"/>').join('')+
+    dims.map((d,i)=>{const [x,y]=compassPoint(i);return '<line class="compass-axis" x1="180" y1="136" x2="'+x+'" y2="'+y+'"/>';}).join('')+
+    compassLayer(dims,'current')+compassLayer(dims,'aspiration')+
+    dims.map((d,i)=>{const [x,y]=compassPoint(i,1.16),[vx,vy]=compassPoint(i);return '<g class="compass-vertex'+(d.id===compassSelected?' selected':'')+'" data-action="compass-select" data-id="'+d.id+'" role="button" tabindex="0" aria-label="'+esc(d.name)+'"><circle cx="'+vx+'" cy="'+vy+'" r="5"/><text x="'+x+'" y="'+y+'" text-anchor="'+(i===0?'middle':i<3?'start':'end')+'" dominant-baseline="middle">'+esc(d.name.length>8?d.name.slice(0,7)+'…':d.name)+'</text></g>';}).join('')+'</svg>';
+}
+function compassOptions(value){return '<option value="">未设定</option>'+compassLevels.map(x=>'<option value="'+x+'" '+(x===value?'selected':'')+'>'+x+'</option>').join('');}
+function renderCompassEditor(){
+  const editor=$('compass-editor');if(!editor||!compassDraft)return;
+  const d=compassDraft.find(d=>d.id===compassSelected)||compassDraft[0];
+  editor.innerHTML='<div class="compass-tabs" role="group" aria-label="选择生命维度">'+compassDraft.map(x=>'<button type="button" data-action="compass-select" data-id="'+x.id+'" aria-pressed="'+(x.id===d.id)+'">'+esc(x.name)+'</button>').join('')+'</div><form id="compass-form" class="stack-form"><label>维度名称<input id="compass-name" maxlength="24" required value="'+esc(d.name)+'"></label><div class="compass-inputs"><label>向往的投入<select id="compass-aspiration">'+compassOptions(d.aspiration)+'</select></label><label>当下的投入<select id="compass-current">'+compassOptions(d.current)+'</select></label></div><label>自己的感悟（可选）<textarea id="compass-note" maxlength="1000" rows="2" placeholder="这个维度对我意味着什么？">'+esc(d.note)+'</textarea></label><button type="submit" class="secondary-button">保存罗盘</button><small>轮廓由你自己填写，不表示好坏或完成度。</small></form>';
+  $('compass-form').addEventListener('input',()=>{
+    const row=compassDraft.find(x=>x.id===compassSelected);
+    row.name=$('compass-name').value;row.aspiration=$('compass-aspiration').value||null;row.current=$('compass-current').value||null;row.note=$('compass-note').value;
+    renderCompassChart();
+  });
+  $('compass-form').addEventListener('submit',async event=>{
+    event.preventDefault();const form=event.currentTarget,button=form.querySelector('[type=submit]');button.disabled=true;
+    try{state.compass=await api('/api/life-compass',{method:'PUT',body:json({dimensions:compassDraft})});compassDraft=state.compass.dimensions.map(x=>({...x}));if(form.isConnected){renderCompassChart();renderCompassEditor();syncGoalDimensions();}toast('罗盘已保存');}
+    catch(error){toast('请填写五个不同的维度名称，并检查内容长度');}finally{button.disabled=false;}
+  });
+}
+async function loadCompass(){
+  const target=$('life-compass');if(!target)return;
+  try{
+    const data=await api('/api/life-compass');if(!target.isConnected)return;
+    state.compass=data;compassDraft=data.dimensions.map(x=>({...x}));
+    target.innerHTML='<h2>生命罗盘</h2><div id="compass-chart"></div><div class="compass-legend"><span>当下的投入</span><span>向往的投入</span></div><button class="text-button" data-action="compass-toggle" type="button" aria-expanded="false">调整我的罗盘</button><div id="compass-editor" hidden></div>';
+    renderCompassChart();renderCompassEditor();syncGoalDimensions();
+  }catch(error){if(target.isConnected)target.textContent='暂时无法读取生命罗盘';}
+}
+function syncGoalDimensions(){
+  if(!state.compass)return;
+  for(const row of stage.querySelectorAll('.goal-row')){
+    const id=Number(row.querySelector('[data-action="open-goal"]')?.dataset.id);
+    const link=state.compass.links.find(l=>l.goal_id===id),d=state.compass.dimensions.find(x=>x.id===link?.dimension_id);
+    row.dataset.dimension=String(d?.id||'');
+    const label=row.querySelector('.goal-dimension-tag');if(label)label.textContent=d?.name||'';
+  }
+}
+function setCompassHighlight(id){
+  for(const vertex of stage.querySelectorAll('.compass-vertex'))vertex.classList.toggle('goal-highlight',Number(vertex.dataset.id)===Number(id));
+}
+async function loadGoalDimension(id){
+  const select=$('goal-dimension');if(!select)return;
+  try{
+    const data=await api('/api/life-compass');if(!select.isConnected||state.selectedGoal?.id!==id)return;
+    state.compass=data;const current=data.links.find(l=>l.goal_id===id)?.dimension_id;
+    select.innerHTML='<option value="">暂不归属</option>'+data.dimensions.map(d=>'<option value="'+d.id+'" '+(d.id===current?'selected':'')+'>'+esc(d.name)+'</option>').join('');
+    select.disabled=false;
+    select.addEventListener('change',async()=>{
+      const selected=select.value;select.disabled=true;
+      try{state.compass=await api('/api/goals/'+id+'/dimension',{method:'PUT',body:json({dimension_id:selected?Number(selected):null})});toast('目标归属已更新');}
+      catch(error){toast(error.message);select.value=String(state.compass.links.find(l=>l.goal_id===id)?.dimension_id||'');}finally{select.disabled=false;}
+    });
+  }catch(error){if(select.isConnected)select.innerHTML='<option>暂时无法读取</option>';}
 }
 function renderSelf(){
   state.selfOpen=true;state.selectedGoal=null;state.selectedLearning=null;
@@ -176,7 +249,8 @@ async function loadGoals(){
   try{
     const {goals=[]}=await api('/api/goals');
     if(!goals.length){list.innerHTML='<p class="empty-inline">暂无目标</p>';return;}
-    list.innerHTML=goals.map(goal=>`<article class="goal-row"><button class="goal-open" type="button" data-action="open-goal" data-id="${goal.id}"><span class="goal-row-main"><strong>${esc(goal.text)}</strong></span><span class="status-pill ${esc(goal.status)}">${(goal.status==='completed'?'已实现':statusLabel(goal.status))}</span><span class="goal-arrow" aria-hidden="true">${iconSvg('arrow')}</span></button></article>`).join('');
+    list.innerHTML=goals.map(goal=>`<article class="goal-row"><button class="goal-open" type="button" data-action="open-goal" data-id="${goal.id}"><span class="goal-row-main"><strong>${esc(goal.text)}</strong><small class="goal-dimension-tag"></small></span><span class="status-pill ${esc(goal.status)}">${(goal.status==='completed'?'已实现':statusLabel(goal.status))}</span><span class="goal-arrow" aria-hidden="true">${iconSvg('arrow')}</span></button></article>`).join('');
+    syncGoalDimensions();
   }catch(error){list.innerHTML='<div class="empty-state error-state">'+esc(error.message)+'</div>';}
 }
 async function createGoal(event){
@@ -196,7 +270,7 @@ async function renderGoalDetail(id){
     stage.innerHTML=`
       <div class="product-page workbench">
         <div class="workbench-toolbar"><button class="back-link" data-action="goal-back" type="button">${backLabel('future')}</button><button class="focus-link" data-action="goal-ai" type="button">聊聊这个目标 →</button></div>
-        <section class="goal-detail-header"><div><h2>${esc(goal.text)}</h2><button class="text-button" data-action="edit-item" data-id="${goal.id}" type="button">编辑标题</button></div><select id="goal-status" aria-label="目标状态"><option value="exploring" ${goal.status==='exploring'?'selected':''}>探索中</option><option value="active" ${goal.status==='active'?'selected':''}>进行中</option><option value="paused" ${goal.status==='paused'?'selected':''}>已暂停</option><option value="completed" ${goal.status==='completed'?'selected':''}>已实现</option><option value="abandoned" ${goal.status==='abandoned'?'selected':''}>放下</option></select></section><form id="goal-motivation-form" class="goal-motivation"><label for="goal-motivation">初心（可选）</label><textarea id="goal-motivation" name="motivation" rows="2" maxlength="1000" placeholder="为什么想做这件事？">${esc(goal.motivation||'')}</textarea><button class="text-button" type="submit">保存初心</button></form>
+        <section class="goal-detail-header"><div><h2>${esc(goal.text)}</h2><button class="text-button" data-action="edit-item" data-id="${goal.id}" type="button">编辑标题</button></div><select id="goal-status" aria-label="目标状态"><option value="exploring" ${goal.status==='exploring'?'selected':''}>探索中</option><option value="active" ${goal.status==='active'?'selected':''}>进行中</option><option value="paused" ${goal.status==='paused'?'selected':''}>已暂停</option><option value="completed" ${goal.status==='completed'?'selected':''}>已实现</option><option value="abandoned" ${goal.status==='abandoned'?'selected':''}>放下</option></select></section><div class="goal-dimension-field"><label for="goal-dimension">归属生命维度（可选）</label><select id="goal-dimension" disabled><option>读取中…</option></select></div><form id="goal-motivation-form" class="goal-motivation"><label for="goal-motivation">初心（可选）</label><textarea id="goal-motivation" name="motivation" rows="2" maxlength="1000" placeholder="为什么想做这件事？">${esc(goal.motivation||'')}</textarea><button class="text-button" type="submit">保存初心</button></form>
         <div class="workbench-columns"><section class="product-card"><div class="section-heading compact-heading"><h3>下一步</h3></div><form id="goal-action-form" class="inline-form"><input name="text" maxlength="2000" required placeholder="添加一个行动或下一步尝试"><button class="primary-button" type="submit">添加</button></form><div class="record-list" id="goal-action-list">${actions.length?actions.map(item=>`<div class="record-row ${item.status==='pending'?'action-pending':'action-settled'}" data-item-id="${item.id}"><label class="action-check"><input type="checkbox" data-action="toggle-action" data-id="${item.id}" ${item.status==='done'?'checked':''}><span>${esc(item.text)}</span></label><span class="status-pill ${esc(item.status)}">${statusLabel(item.status)}</span><span class="record-controls"><button class="text-button" data-action="edit-item" data-id="${item.id}" type="button">编辑</button><button class="text-button danger-text" data-action="delete-item" data-id="${item.id}" type="button">删除</button></span></div>`).join(''):'<div class="empty-inline">还没有行动记录。需要时再添加即可。</div>'}</div></section>
         <section class="product-card"><div class="section-heading compact-heading"><h3>过程记录</h3></div><form id="goal-reflection-form" class="stack-form"><textarea name="text" rows="3" maxlength="2000" required placeholder="记录一次尝试、发现或新的想法（可选）"></textarea><button class="secondary-button" type="submit">保存一条记录</button></form><div class="record-list">${reflections.length?reflections.map(item=>`<article class="reflection-row"><p>${esc(item.text)}</p><small>${dateText(item.created_at)}</small><button class="text-button" data-action="edit-item" data-id="${item.id}" type="button">编辑</button><button class="text-button danger-text" data-action="delete-item" data-id="${item.id}" type="button">删除</button></article>`).join(''):'<div class="empty-inline">还没有过程记录。</div>'}</div></section></div>
         <section id="goal-conclusion" class="goal-conclusion" hidden><h3>留下一句结语（可选）</h3><form id="goal-conclusion-form" class="stack-form"><textarea id="goal-conclusion-text" name="text" rows="3" maxlength="2000" aria-label="目标结语" placeholder="这件事带给了我什么，或为什么决定放下？"></textarea><div class="conclusion-actions"><button class="secondary-button" type="submit">记入过去</button><button type="button" class="text-button" data-action="skip-conclusion">暂不记录</button></div></form><button type="button" class="text-button" data-action="show-conclusion" hidden>写一段结语</button></section>
@@ -205,7 +279,7 @@ async function renderGoalDetail(id){
     if(draft){if(draft.action!==undefined)$('goal-action-form').elements.text.value=draft.action;if(draft.reflection!==undefined)$('goal-reflection-form').elements.text.value=draft.reflection;if(draft.motivation!==undefined)$('goal-motivation').value=draft.motivation;}
     if(draft?.conclusion!==undefined)$('goal-conclusion-text').value=draft.conclusion;
     if(draft?.conclusionHidden){$('goal-conclusion-form').hidden=true;stage.querySelector('[data-action="show-conclusion"]').hidden=false;}
-    syncGoalConclusion();arrangeGoalActions();
+    syncGoalConclusion();arrangeGoalActions();void loadGoalDimension(goal.id);
     $('goal-conclusion-form').addEventListener('submit',saveGoalConclusion);
     $('goal-motivation-form').addEventListener('submit',event=>{event.preventDefault();void updateGoalItem(goal.id,{motivation:$('goal-motivation').value});});
     $('goal-action-form').addEventListener('submit',event=>addGoalChild(event,state.selectedGoal.id,'actions'));
@@ -506,6 +580,11 @@ async function analyzePast(event){
   }catch(error){toast(error.message);}
 }
 
+stage.addEventListener('pointerover',event=>{const row=event.target.closest('.goal-row');if(row)setCompassHighlight(row.dataset.dimension);});
+stage.addEventListener('pointerout',event=>{const row=event.target.closest('.goal-row');if(row&&!row.contains(event.relatedTarget))setCompassHighlight(null);});
+stage.addEventListener('focusin',event=>{const row=event.target.closest('.goal-row');if(row)setCompassHighlight(row.dataset.dimension);});
+stage.addEventListener('focusout',event=>{const row=event.target.closest('.goal-row');if(row&&!row.contains(event.relatedTarget))setCompassHighlight(null);});
+stage.addEventListener('keydown',event=>{if(event.target.matches('.compass-vertex')&&(event.key==='Enter'||event.key===' ')){event.preventDefault();event.target.dispatchEvent(new MouseEvent('click',{bubbles:true}));}});
 stage.addEventListener('click',event=>{
   const button=event.target.closest('[data-action]');if(!button)return;
   const action=button.dataset.action,id=Number(button.dataset.id);
@@ -515,6 +594,8 @@ stage.addEventListener('click',event=>{
   else if(action==='meaning')$('exploration-open').click();
   else if(action==='new-goal'||action==='new-learning'){const form=$(action==='new-goal'?'goal-create-form':'learning-create-form');form.hidden=false;button.hidden=true;form.querySelector('input').focus();}
   else if(action==='cancel-create')cancelCreate(button.closest('form'));
+  else if(action==='compass-toggle'){const editor=$('compass-editor');editor.hidden=!editor.hidden;button.setAttribute('aria-expanded',String(!editor.hidden));}
+  else if(action==='compass-select'){compassSelected=id;$('compass-editor').hidden=false;stage.querySelector('[data-action="compass-toggle"]').setAttribute('aria-expanded','true');renderCompassChart();renderCompassEditor();}
   else if(action==='self')renderSelf();
   else if(action.startsWith('claim-'))claimAction(button,action.slice(6));
   else if(action==='open-learning')renderLearningDetail(button.dataset.id);
