@@ -133,6 +133,12 @@ createServer(async(req,res)=>{
     try{const input=await body(req),result=growth.store.apply(growth.store.prepare('create_goal',{text:input.text,...(Object.hasOwn(input,'motivation')?{motivation:input.motivation}:{})}));return json(res,201,{goal:result.record});}
     catch{return json(res,400,{error:'Unable to create goal'});}
   }
+  const goalConclusionMatch=p.match(/^\/api\/goals\/(\d+)\/conclusion$/);
+  if(req.method==='POST'&&goalConclusionMatch){
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    try{const input=await body(req),goal=growth.store.goal(Number(goalConclusionMatch[1]));return json(res,201,{record:store.createGoalConclusion(input,goal)});}
+    catch{return json(res,400,{error:'Only a completed or released goal can receive a conclusion'});}
+  }
   const goalChildMatch=p.match(/^\/api\/goals\/(\d+)\/(actions|reflections)$/);
   if(req.method==='POST'&&goalChildMatch){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
