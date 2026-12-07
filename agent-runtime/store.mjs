@@ -38,7 +38,16 @@ export class Store {
         created_at TEXT NOT NULL,
         completed_at TEXT NOT NULL
       );
-      CREATE INDEX IF NOT EXISTS practice_records_created ON practice_records(created_at DESC);`);
+      CREATE INDEX IF NOT EXISTS practice_records_created ON practice_records(created_at DESC);
+      CREATE TABLE IF NOT EXISTS personal_fragments(
+        id TEXT PRIMARY KEY,
+        text TEXT NOT NULL CHECK(length(trim(text)) BETWEEN 1 AND 4000),
+        source_turn_id TEXT REFERENCES turns(id) ON DELETE SET NULL,
+        source_role TEXT NOT NULL CHECK(source_role IN ('note','user','assistant')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS personal_fragments_created ON personal_fragments(created_at DESC,id DESC);`);
     if(!this.db.prepare('PRAGMA table_info(turns)').all().some(c=>c.name==='conversation_id'))this.db.exec("ALTER TABLE turns ADD COLUMN conversation_id TEXT NOT NULL DEFAULT 'default'");
     if(!this.db.prepare('PRAGMA table_info(turns)').all().some(c=>c.name==='assistant_blocks'))this.db.exec("ALTER TABLE turns ADD COLUMN assistant_blocks TEXT NOT NULL DEFAULT '[]'");
     if(!this.db.prepare('PRAGMA table_info(background_jobs)').all().some(c=>c.name==='priority'))this.db.exec('ALTER TABLE background_jobs ADD COLUMN priority INTEGER NOT NULL DEFAULT 0');
@@ -186,5 +195,24 @@ export class Store {
     if(!Number.isInteger(limit)||limit<1||limit>200)throw Error('Invalid practice record limit');
     return this.db.prepare('SELECT * FROM practice_records ORDER BY created_at DESC,id DESC LIMIT ?').all(limit).map(row=>({...row}));
   }
+  createFragment(input){
+    if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['text','source_turn_id','source_role'].includes(k)))throw Error('Invalid fragment');
+    const text=typeof input.text==='string'?input.text.trim():'',role=input.source_role??'note',source=input.source_turn_id??null;
+    if(!text||text.length>4000||!['note','user','assistant'].includes(role))throw Error('Invalid fragment');
+    if(role==='note'?source!==null:typeof source!=='string'||!this.turn(source))throw Error('Invalid fragment source');
+    const time=new Date().toISOString(),record={id:randomUUID(),text,source_turn_id:source,source_role:role,created_at:time,updated_at:time};
+    this.db.prepare('INSERT INTO personal_fragments VALUES(?,?,?,?,?,?)').run(record.id,text,source,role,time,time);
+    return record;
+  }
+  fragments(){
+    return this.db.prepare('SELECT * FROM personal_fragments ORDER BY created_at DESC,id DESC').all().map(row=>({...row}));
+  }
+  updateFragment(id,input){
+    if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).length!==1||typeof input.text!=='string'||!input.text.trim()||input.text.trim().length>4000)throw Error('Invalid fragment');
+    const changed=this.db.prepare('UPDATE personal_fragments SET text=?,updated_at=? WHERE id=?').run(input.text.trim(),new Date().toISOString(),id);
+    if(!changed.changes)throw Error('Fragment not found');
+    return {...this.db.prepare('SELECT * FROM personal_fragments WHERE id=?').get(id)};
+  }
+  deleteFragment(id){return this.db.prepare('DELETE FROM personal_fragments WHERE id=?').run(id).changes>0;}
   close(){this.db.close();}
 }
