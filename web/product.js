@@ -136,7 +136,7 @@ function intro(){
 }
 
 function statusLabel(status){
-  return ({active:'进行中',paused:'已暂停',completed:'已完成',pending:'待开始',done:'已完成',skipped:'已跳过',recorded:'已记录'})[status]||status||'';
+  return ({exploring:'探索中',abandoned:'放下',active:'进行中',paused:'已暂停',completed:'已完成',pending:'待开始',done:'已完成',skipped:'已跳过',recorded:'已记录'})[status]||status||'';
 }
 function renderFuture(){
   stage.innerHTML=`<div class="porch">${intro()}<div class="porch-grid"><section class="porch-list"><h1>未来</h1><div id="goal-list" class="goal-list"><p class="empty-inline">读取中…</p></div>
@@ -176,7 +176,7 @@ async function loadGoals(){
   try{
     const {goals=[]}=await api('/api/goals');
     if(!goals.length){list.innerHTML='<p class="empty-inline">暂无目标</p>';return;}
-    list.innerHTML=goals.map(goal=>`<article class="goal-row"><button class="goal-open" type="button" data-action="open-goal" data-id="${goal.id}"><span class="goal-row-main"><strong>${esc(goal.text)}</strong></span><span class="status-pill ${esc(goal.status)}">${statusLabel(goal.status)}</span><span class="goal-arrow" aria-hidden="true">${iconSvg('arrow')}</span></button></article>`).join('');
+    list.innerHTML=goals.map(goal=>`<article class="goal-row"><button class="goal-open" type="button" data-action="open-goal" data-id="${goal.id}"><span class="goal-row-main"><strong>${esc(goal.text)}</strong></span><span class="status-pill ${esc(goal.status)}">${(goal.status==='completed'?'已实现':statusLabel(goal.status))}</span><span class="goal-arrow" aria-hidden="true">${iconSvg('arrow')}</span></button></article>`).join('');
   }catch(error){list.innerHTML='<div class="empty-state error-state">'+esc(error.message)+'</div>';}
 }
 async function createGoal(event){
@@ -195,11 +195,12 @@ async function renderGoalDetail(id){
     stage.innerHTML=`
       <div class="product-page workbench">
         <div class="workbench-toolbar"><button class="back-link" data-action="goal-back" type="button">${backLabel('future')}</button><button class="focus-link" data-action="goal-ai" type="button">聊聊这个目标 →</button></div>
-        <section class="goal-detail-header"><div><h2>${esc(goal.text)}</h2><button class="text-button" data-action="edit-item" data-id="${goal.id}" type="button">编辑标题</button></div><select id="goal-status" aria-label="目标状态"><option value="active" ${goal.status==='active'?'selected':''}>进行中</option><option value="paused" ${goal.status==='paused'?'selected':''}>已暂停</option><option value="completed" ${goal.status==='completed'?'selected':''}>已完成</option></select></section>
+        <section class="goal-detail-header"><div><h2>${esc(goal.text)}</h2><button class="text-button" data-action="edit-item" data-id="${goal.id}" type="button">编辑标题</button></div><select id="goal-status" aria-label="目标状态"><option value="exploring" ${goal.status==='exploring'?'selected':''}>探索中</option><option value="active" ${goal.status==='active'?'selected':''}>进行中</option><option value="paused" ${goal.status==='paused'?'selected':''}>已暂停</option><option value="completed" ${goal.status==='completed'?'selected':''}>已实现</option><option value="abandoned" ${goal.status==='abandoned'?'selected':''}>放下</option></select></section><form id="goal-motivation-form" class="goal-motivation"><label for="goal-motivation">初心（可选）</label><textarea id="goal-motivation" name="motivation" rows="2" maxlength="1000" placeholder="为什么想做这件事？">${esc(goal.motivation||'')}</textarea><button class="text-button" type="submit">保存初心</button></form>
         <div class="workbench-columns"><section class="product-card"><div class="section-heading compact-heading"><h3>下一步</h3></div><form id="goal-action-form" class="inline-form"><input name="text" maxlength="2000" required placeholder="添加一个行动或下一步尝试"><button class="primary-button" type="submit">添加</button></form><div class="record-list">${actions.length?actions.map(item=>`<div class="record-row"><label class="action-check"><input type="checkbox" data-action="toggle-action" data-id="${item.id}" ${item.status==='done'?'checked':''}><span>${esc(item.text)}</span></label><span class="status-pill ${esc(item.status)}">${statusLabel(item.status)}</span><span class="record-controls"><button class="text-button" data-action="edit-item" data-id="${item.id}" type="button">编辑</button><button class="text-button danger-text" data-action="delete-item" data-id="${item.id}" type="button">删除</button></span></div>`).join(''):'<div class="empty-inline">还没有行动记录。需要时再添加即可。</div>'}</div></section>
         <section class="product-card"><div class="section-heading compact-heading"><h3>过程记录</h3></div><form id="goal-reflection-form" class="stack-form"><textarea name="text" rows="3" maxlength="2000" required placeholder="记录一次尝试、发现或新的想法（可选）"></textarea><button class="secondary-button" type="submit">保存一条记录</button></form><div class="record-list">${reflections.length?reflections.map(item=>`<article class="reflection-row"><p>${esc(item.text)}</p><small>${dateText(item.created_at)}</small><button class="text-button" data-action="edit-item" data-id="${item.id}" type="button">编辑</button><button class="text-button danger-text" data-action="delete-item" data-id="${item.id}" type="button">删除</button></article>`).join(''):'<div class="empty-inline">还没有过程记录。</div>'}</div></section></div>
         <div class="workbench-footer"><button class="text-button danger-text" data-action="goal-delete" type="button">删除目标</button></div>
       </div>`;
+    $('goal-motivation-form').addEventListener('submit',event=>{event.preventDefault();void updateGoalItem(goal.id,{motivation:$('goal-motivation').value});});
     $('goal-action-form').addEventListener('submit',event=>addGoalChild(event,state.selectedGoal.id,'actions'));
     $('goal-reflection-form').addEventListener('submit',event=>addGoalChild(event,state.selectedGoal.id,'reflections'));
   }catch(error){stage.innerHTML='<div class="product-page"><button class="back-link" data-action="goal-back" type="button">'+iconSvg('arrowLeft')+' 返回目标列表</button><div class="empty-state error-state">'+esc(error.message)+'</div></div>';}
@@ -355,7 +356,7 @@ async function analyzePast(event){
     const history={
       learning_records:(data.learning_records||[]).slice(0,6).map(({topic,intention,notes,status,created_at})=>({topic,intention:(intention||'').slice(0,180),notes:(notes||'').slice(0,240),status,created_at})),
       practice_records:(data.practice_records||[]).slice(0,8).map(({title,duration_seconds,completed_seconds,created_at})=>({title,duration_seconds,completed_seconds,created_at})),
-      goals:(data.goals||[]).slice(0,4).map(({text,status,created_at,updated_at,entries})=>({text:(text||'').slice(0,240),status,created_at,updated_at,entries:(entries||[]).slice(0,3).map(({kind,text,status,created_at})=>({kind,text:(text||'').slice(0,220),status,created_at}))})),
+      goals:(data.goals||[]).slice(0,4).map(({text,motivation,status,created_at,updated_at,entries})=>({text:(text||'').slice(0,240),motivation:(motivation||'').slice(0,180),status,created_at,updated_at,entries:(entries||[]).slice(0,3).map(({kind,text,status,created_at})=>({kind,text:(text||'').slice(0,220),status,created_at}))})),
       meaning_explorations:(data.meaning_explorations||[]).slice(0,8).map(({created_at,turn_count})=>({created_at,turn_count}))
     };
     const opened=await openChat(question,true,{instruction:'请结合用户主动保存的历史记录分析当前问题。区分明确事实与推测；不要按记录数量评分，不要把缺少记录解释为没有发生，也不要为了得出成长结论而过度解读。证据不足时直接说明。',data:history},'历史回看','review:'+crypto.randomUUID());
@@ -384,7 +385,7 @@ stage.addEventListener('click',event=>{
   else if(action==='goal-back')backTo('future');
   else if(action==='edit-item')editGoalItem(id);
   else if(action==='learning-delete')void deleteLearning();
-  else if(action==='goal-ai'&&state.selectedGoal)openChat('我想和你聊聊这个目标：'+state.selectedGoal.text,true,{instruction:'请结合你对用户的长期了解，先讨论目标背后的真实期待、现实约束和可行路径。不要默认生成严格任务清单，先交流，等用户需要时再规划。',data:{goal:state.selectedGoal.text,status:state.selectedGoal.status,items:(state.selectedGoal.items||[]).map(({kind,text,status})=>({kind,text:String(text||'').slice(0,500),status})).slice(0,16)}},state.selectedGoal.text,'goal:'+state.selectedGoal.id);
+  else if(action==='goal-ai'&&state.selectedGoal)openChat('我想和你聊聊这个目标：'+state.selectedGoal.text,true,{instruction:'请结合你对用户的长期了解，先讨论目标背后的真实期待、现实约束和可行路径。不要默认生成严格任务清单，先交流，等用户需要时再规划。',data:{goal:state.selectedGoal.text,motivation:state.selectedGoal.motivation||'',status:state.selectedGoal.status,items:(state.selectedGoal.items||[]).map(({kind,text,status})=>({kind,text:String(text||'').slice(0,500),status})).slice(0,16)}},state.selectedGoal.text,'goal:'+state.selectedGoal.id);
   else if(action==='goal-delete'&&state.selectedGoal)deleteGoal(state.selectedGoal.id);
   else if(action==='delete-item')deleteGoalItem(id);
   else if(action==='prompt')openChat(button.dataset.prompt,true,null,'认识自己','self:'+(button.dataset.prompt.includes('性格')?'patterns':button.dataset.prompt.includes('优势')?'strengths':'recent'));
