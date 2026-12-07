@@ -561,7 +561,7 @@ def run_compass_case(browser, base):
         page.goto(base + "/?section=future")
         expect(page.locator(".compass-vertex")).to_have_count(5)
         expect(page.locator(".compass-dot")).to_have_count(0)
-        page.locator(".compass-vertex[data-id='1']").click()
+        page.locator(".compass-vertex[data-id='1'] circle").click()
         expect(page.locator("#compass-editor")).to_be_visible()
         page.locator("#compass-name").fill("自由创造")
         page.locator("#compass-aspiration").select_option("重心")
@@ -584,7 +584,7 @@ def run_compass_case(browser, base):
         expect(page.locator(".compass-vertex[data-id='1']")).to_have_class(re.compile("goal-highlight"))
         page.reload()
         expect(page.locator(".goal-dimension-tag").first).to_have_text("自由创造")
-        page.locator(".compass-vertex[data-id='1']").click()
+        page.locator(".compass-vertex[data-id='1'] circle").click()
         expect(page.locator("#compass-note")).to_have_value("这是我自己填写的感悟")
         expect(page.locator("#compass-current")).to_have_value("适中")
         assert len(Gateway.requests) == before_calls
