@@ -350,37 +350,54 @@ function syncPracticeUI(){
   else updatePractice();
 }
 
-function renderTimeline(filter='全部'){
+function renderTimeline(filter=state.pastFilter||'全部'){
+  state.pastFilter=filter;
   const target=$('past-timeline');if(!target)return;
   const data=state.past||{},moments=[];
+  for(const item of data.fragments||[])moments.push({at:item.created_at,kind:'片段',title:item.source_role==='assistant'?'来自回应':item.source_role==='user'?'我的表达':'随手一念',text:item.text,id:item.id,fragment:true});
   for(const item of data.learning_records||[])moments.push({at:item.updated_at||item.created_at,kind:'学习',title:item.topic,text:[item.intention,item.notes].filter(Boolean).join(' · '),action:'history-learning',id:item.id});
   for(const item of data.practice_records||[])moments.push({at:item.completed_at||item.created_at,kind:'修炼',title:item.title,text:durationText(item.completed_seconds)});
   for(const goal of data.goals||[]){
-    moments.push({at:goal.created_at,kind:'目标',title:goal.text,text:'新建目标',action:'history-goal',id:goal.id});
+    moments.push({at:goal.created_at,kind:'目标',title:goal.text,text:'新建目标',action:'history-goal',id:goal.id,system:true});
     for(const item of goal.entries||[])moments.push({at:item.updated_at||item.created_at,kind:'目标',title:goal.text,text:item.text,action:'history-goal',id:goal.id});
   }
   for(const item of data.meaning_explorations||[])moments.push({at:item.updated_at||item.created_at,kind:'探索',title:'人生意义探索',text:'',action:'history-exploration',id:item.id});
   moments.sort((a,b)=>dateValue(b.at)-dateValue(a.at));
   const visible=moments.filter(item=>filter==='全部'||item.kind===filter);
-  target.innerHTML=visible.length?visible.map(item=>`<article class="timeline-entry"><time>${dateText(item.at)} ${dateValue(item.at)?new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit'}).format(new Date(dateValue(item.at))):''} · ${esc(item.kind)}</time>${item.action?'<button class="timeline-title" data-action="'+item.action+'" data-id="'+esc(item.id)+'" type="button">'+esc(item.title)+' →</button>':'<strong>'+esc(item.title)+'</strong>'}${item.text?'<p>'+esc(item.text)+'</p>':''}</article>`).join(''):'<p class="empty-inline">暂无记录</p>';
+  target.innerHTML=visible.length?visible.map(item=>`<article class="timeline-entry${item.fragment?' personal-fragment':item.system?' timeline-system':''}"><time>${dateText(item.at)} ${dateValue(item.at)?new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit'}).format(new Date(dateValue(item.at))):''} · ${esc(item.kind)}</time>${item.action?'<button class="timeline-title" data-action="'+item.action+'" data-id="'+esc(item.id)+'" type="button">'+esc(item.title)+' →</button>':'<strong>'+esc(item.title)+'</strong>'}${item.text?'<p>'+esc(item.text)+'</p>':''}${item.fragment?'<div class="fragment-actions"><button class="text-button" data-action="edit-fragment" data-id="'+esc(item.id)+'" type="button">编辑</button><button class="text-button danger-text" data-action="delete-fragment" data-id="'+esc(item.id)+'" type="button">删除</button></div>':''}</article>`).join(''):'<p class="empty-inline">暂无记录</p>';
 }
 async function renderPast(){
-  stage.innerHTML=`<div class="porch"><div class="porch-grid"><section class="porch-list"><h1>过去</h1><div class="timeline-filters" role="group" aria-label="记录筛选">${['全部','学习','目标','探索','修炼'].map((item,i)=>'<button type="button" data-action="filter-past" data-filter="'+item+'" aria-pressed="'+(i===0)+'">'+item+'</button>').join('')}</div><div id="past-timeline" class="history-timeline"><p class="empty-inline">读取中…</p></div></section><section class="porch-focus history-focus"><h2>历史回看</h2><form id="past-analysis-form" class="stack-form"><textarea id="past-analysis-question" rows="4" maxlength="1000" aria-label="历史回看问题" placeholder="想回看什么？"></textarea><button class="primary-button" type="submit">分析线索 →</button></form></section></div>${quietInput()}</div>`;
+  stage.innerHTML=`<div class="porch"><div class="porch-grid"><section class="porch-list"><div class="past-heading"><h1>过去</h1><button class="new-link" data-action="new-fragment" type="button">+ 随手一念</button></div><div class="timeline-filters" role="group" aria-label="记录筛选">${['全部','片段','学习','目标','探索','修炼'].map(item=>'<button type="button" data-action="filter-past" data-filter="'+item+'" aria-pressed="'+(item===(state.pastFilter||'全部'))+'">'+item+'</button>').join('')}</div><div id="past-timeline" class="history-timeline"><p class="empty-inline">读取中…</p></div></section><section class="porch-focus history-focus"><h2>历史回看</h2><form id="past-analysis-form" class="stack-form"><textarea id="past-analysis-question" rows="4" maxlength="1000" aria-label="历史回看问题" placeholder="想回看什么？"></textarea><button class="primary-button" type="submit">分析线索 →</button></form></section></div>${quietInput()}</div>`;
   $('past-analysis-form').addEventListener('submit',analyzePast);bindPorch();
   try{state.past=await api('/api/past');renderTimeline();}catch(error){if($('past-timeline'))$('past-timeline').textContent=error.message;}
 }
 
+async function refreshFragments(){
+  if(!$('past-timeline'))return;
+  try{
+    const {records}=await api('/api/fragments');
+    if(!$('past-timeline'))return;
+    state.past={...(state.past||{}),fragments:records};renderTimeline();
+  }catch(error){toast(error.message);}
+}
+window.addEventListener('becoming:fragments-changed',()=>void refreshFragments());
+async function deleteFragment(id){
+  if(!confirm('确定删除这条片段吗？原始对话不会因此删除。'))return;
+  try{await api('/api/fragments/'+encodeURIComponent(id),{method:'DELETE'});await refreshFragments();toast('片段已删除');}
+  catch(error){toast(error.message);}
+}
 async function analyzePast(event){
   event.preventDefault();
   try{
     const data=state.past||await api('/api/past'),question=$('past-analysis-question').value.trim()||'回顾这些记录，我有哪些值得注意的变化、优势或尚未解决的问题？';
     const history={
+      fragments:(data.fragments||[]).slice(0,8).map(({text,source_role,created_at})=>({text:(text||'').slice(0,400),source_role,created_at})),
       learning_records:(data.learning_records||[]).slice(0,6).map(({topic,intention,notes,status,created_at})=>({topic,intention:(intention||'').slice(0,180),notes:(notes||'').slice(0,240),status,created_at})),
       practice_records:(data.practice_records||[]).slice(0,8).map(({title,duration_seconds,completed_seconds,created_at})=>({title,duration_seconds,completed_seconds,created_at})),
       goals:(data.goals||[]).slice(0,4).map(({text,motivation,status,created_at,updated_at,entries})=>({text:(text||'').slice(0,240),motivation:(motivation||'').slice(0,180),status,created_at,updated_at,entries:(entries||[]).slice(0,3).map(({kind,text,status,created_at})=>({kind,text:(text||'').slice(0,220),status,created_at}))})),
       meaning_explorations:(data.meaning_explorations||[]).slice(0,8).map(({created_at,turn_count})=>({created_at,turn_count}))
     };
-    const opened=await openChat(question,true,{instruction:'请结合用户主动保存的历史记录分析当前问题。区分明确事实与推测；不要按记录数量评分，不要把缺少记录解释为没有发生，也不要为了得出成长结论而过度解读。证据不足时直接说明。',data:history},'历史回看','review:'+crypto.randomUUID());
+    const opened=await openChat(question,true,{instruction:'请结合用户主动保存的历史记录分析当前问题。片段来源为 assistant 时是用户选择留存的回应，不代表用户亲口陈述或确认其中的判断。区分明确事实与推测；不要按记录数量评分，不要把缺少记录解释为没有发生，也不要为了得出成长结论而过度解读。证据不足时直接说明。',data:history},'历史回看','review:'+crypto.randomUUID());
     if(opened&&$('past-analysis-question'))$('past-analysis-question').value='';
   }catch(error){toast(error.message);}
 }
@@ -399,6 +416,9 @@ stage.addEventListener('click',event=>{
   else if(action==='open-learning')renderLearningDetail(button.dataset.id);
   else if(action==='learning-back'){const form=stage.querySelector('.learning-update-form');if(form)void saveLearning(form).then(record=>{if(record)backTo('now');});else backTo('now');}
   else if(action==='filter-past'){stage.querySelectorAll('[data-filter]').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));renderTimeline(button.dataset.filter);}
+  else if(action==='new-fragment')window.dispatchEvent(new CustomEvent('becoming:edit-fragment',{detail:{}}));
+  else if(action==='edit-fragment'){const fragment=state.past?.fragments?.find(item=>item.id===button.dataset.id);if(fragment)window.dispatchEvent(new CustomEvent('becoming:edit-fragment',{detail:fragment}));}
+  else if(action==='delete-fragment')void deleteFragment(button.dataset.id);
   else if(action==='history-goal'){state.returnTo='past';void renderGoalDetail(id);}
   else if(action==='history-learning'){const record=state.past?.learning_records?.find(r=>r.id===button.dataset.id);if(record){state.returnTo='past';state.learning=[record];renderLearningDetail(record.id);}}
   else if(action==='history-exploration'){sessionStorage.setItem('becoming-exploration-return','past');location.href='/?exploration='+encodeURIComponent(button.dataset.id);}
