@@ -284,6 +284,115 @@ def run_product_case(browser, base):
     finally:
         ctx.close()
 
+def run_long_history_case(browser, base):
+    ctx = browser.new_context(viewport={"width": 1280, "height": 875})
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    # Hold the first history response until the user has entered chat. This
+    # exercises the hidden-stage/loadHistory race with a genuinely tall history.
+    held_history = []
+    held_images = []
+    page.route("**/api/history", lambda route: held_history.append(route))
+    page.route("**/api/assets/scroll-test-image", lambda route: held_images.append(route))
+    at_bottom = """() => {
+        const h = document.getElementById('history');
+        return h.clientHeight > 0 && h.scrollHeight - h.clientHeight > 6000 &&
+            Math.abs(h.scrollHeight - h.clientHeight - h.scrollTop) <= 3;
+    }"""
+    try:
+        page.goto(base + "/?section=future", wait_until="domcontentloaded")
+        expect(page.locator("#product-stage")).to_be_visible()
+        page.locator("#global-chat-button").click()
+        expect(page.locator("#chat-stage")).to_be_visible()
+        for _ in range(50):
+            if held_history:
+                break
+            page.wait_for_timeout(50)
+        assert held_history, "initial history request did not arrive"
+        held_history.pop(0).continue_()
+        page.unroute("**/api/history")
+        expect(page.locator(".turn-group")).to_have_count(80)
+        page.wait_for_function(at_bottom)
+        for _ in range(50):
+            if held_images:
+                break
+            page.wait_for_timeout(50)
+        assert held_images, "latest image was not requested"
+        # The image's intrinsic size is unknown until it loads; its height
+        # changes the scroll range after the first successful bottom position.
+        held_images.pop(0).fulfill(status=200, content_type="image/svg+xml",
+            body='<svg xmlns="http://www.w3.org/2000/svg" width="720" height="480"><rect width="720" height="480" fill="#dbeafe"/></svg>')
+        expect(page.locator(".agent-image-card img")).to_be_visible()
+        page.wait_for_function("() => document.querySelector('.agent-image-card img').naturalHeight === 480")
+        page.wait_for_function(at_bottom)
+        # Explicit reading must not be overridden by a subsequent viewport
+        # resize, and entering chat again must intentionally reset to latest.
+        page.locator("#history").evaluate("(el) => el.scrollTop = 0")
+        page.wait_for_function("() => document.getElementById('history').scrollTop === 0")
+        page.set_viewport_size({"width": 1280, "height": 820})
+        page.wait_for_timeout(150)
+        assert page.locator("#history").evaluate("(el) => el.scrollTop") < 5
+        page.locator("#chat-return").click()
+        page.locator('[data-nav="now"]').click()
+        page.locator("#global-chat-button").click()
+        page.wait_for_function(at_bottom)
+
+        # Loading earlier pages must keep the existing reading position,
+        # rather than pushing the reader back to the newest response.
+        page.locator("#history").evaluate("(el) => el.scrollTop = 120")
+        page.wait_for_timeout(100)
+        page.locator("#load-older").click()
+        expect(page.locator(".turn-group")).to_have_count(95)
+        assert page.locator("#history").evaluate("(el) => el.scrollHeight - el.clientHeight - el.scrollTop") > 6000
+
+        # On a normal reload (without the held request), chat should also
+        # land at the latest message. Fulfill the cached test image again
+        # if Chromium requests it for the new document.
+        page.unroute("**/api/assets/scroll-test-image")
+        page.route("**/api/assets/scroll-test-image", lambda route: route.fulfill(
+            status=200, content_type="image/svg+xml",
+            body='<svg xmlns="http://www.w3.org/2000/svg" width="720" height="480"/>'))
+        page.reload(wait_until="domcontentloaded")
+        expect(page.locator("#product-stage")).to_be_visible()
+        page.locator("#global-chat-button").click()
+        expect(page.locator(".turn-group")).to_have_count(80)
+        page.wait_for_function(at_bottom)
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.wait_for_function(at_bottom)
+        assert not errors, errors
+        print("PASS: long history scroll and late layout", flush=True)
+    finally:
+        ctx.close()
+
+
+def run_timeline_spacing_case(browser, base):
+    ctx = browser.new_context(viewport={"width": 1280, "height": 875})
+    page = ctx.new_page()
+    try:
+        records = [{"id": f"test-{i}", "title": f"练习记录 {i}",
+            "duration_seconds": 60, "completed_seconds": 60,
+            "created_at": "2026-12-01T10:00:00Z"} for i in range(70)]
+        # Use the real timeline renderer with enough records to overflow.
+        page.route("**/api/past", lambda route: route.fulfill(json={
+            "practice_records": records, "goals": [], "learning_records": []}))
+        page.goto(base + "/?section=past")
+        expect(page.locator(".timeline-entry")).to_have_count(70)
+        for viewport in ({"width": 1280, "height": 875}, {"width": 390, "height": 844}):
+            page.set_viewport_size(viewport)
+            page.locator(".porch-grid").evaluate("(el) => el.scrollTop = el.scrollHeight")
+            assert page.locator(".porch-grid").evaluate("(el) => el.scrollHeight > el.clientHeight")
+            grid = page.locator(".porch-grid").bounding_box()
+            composer = page.locator("#quiet-form").bounding_box()
+            last = page.locator(".timeline-entry").last.bounding_box()
+            assert composer["y"] - (grid["y"] + grid["height"]) >= 19, (grid, composer)
+            assert composer["y"] + composer["height"] <= viewport["height"], composer
+            assert composer["y"] - (last["y"] + last["height"]) >= 19, (last, composer)
+        print("PASS: timeline composer spacing desktop/mobile", flush=True)
+    finally:
+        ctx.close()
+
+
 def main():
     gateway = ThreadingHTTPServer(("127.0.0.1", 0), Gateway)
     thread = threading.Thread(target=gateway.serve_forever, daemon=True)
@@ -346,6 +455,19 @@ def main():
                         else:
                             raise RuntimeError("Node server did not start")
                         run_product_case(browser, base)
+                        # Seed real persisted turns via the Store, not synthetic
+                        # DOM elements, to cover the normal API pagination path.
+                        subprocess.run(["node", "--input-type=module", "-e", """
+                            import {Store} from './agent-runtime/store.mjs';
+                            const store=new Store(process.argv[1]);
+                            for(let i=0;i<95;i++){
+                                const blocks=i===94?[{type:'image',asset_id:'scroll-test-image',alt:'延迟加载图片'}]:[];
+                                store.append('长会话消息 '+i,('这是一条用于长会话滚动测试的回复。'.repeat(20)+'\\n\\n').repeat(3),[],'default',null,null,blocks);
+                            }
+                            store.close();
+                        """, env["BECOMING_LOCAL_DB"]], cwd=ROOT, check=True)
+                        run_long_history_case(browser, base)
+                        run_timeline_spacing_case(browser, base)
                     finally:
                         process.terminate()
                         process.wait(timeout=10)
