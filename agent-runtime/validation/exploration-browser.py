@@ -113,13 +113,18 @@ def run_product_case(browser, base):
         expect(page.locator(".topbar")).to_have_count(0)
         expect(page.locator("#goal-create-form")).to_be_hidden()
         page.locator('[data-action="new-goal"]').click()
+        page.locator("#goal-text").fill("取消的草稿")
+        page.locator("#goal-text").press("Escape")
+        expect(page.locator("#goal-create-form")).to_be_hidden()
+        page.locator('[data-action="new-goal"]').click()
+        expect(page.locator("#goal-text")).to_have_value("")
         expect(page.locator(".eyebrow,.welcome-kicker,.module-kicker,.section-kicker,.card-eyebrow")).to_have_count(0)
         expect(page.locator('[data-nav="future"]')).to_have_attribute("aria-current", "page")
         expect(page.locator('[data-nav="now"]')).not_to_have_attribute("aria-current", "page")
 
         page.locator("#goal-text").fill("开发一款自己的游戏")
         with page.expect_response(lambda res: res.request.method == "POST" and res.url.endswith("/api/goals")) as created_goal:
-            page.locator("#goal-create-form button").click()
+            page.locator("#goal-create-form button[type=submit]").click()
         assert created_goal.value.status == 201
         expect(page.locator(".goal-detail-header h2")).to_contain_text("开发一款自己的游戏")
 
@@ -137,15 +142,21 @@ def run_product_case(browser, base):
 
         page.locator(".action-check input").check()
         expect(page.locator(".record-row .status-pill")).to_contain_text("已完成")
+        page.locator(".record-row [data-action=edit-item]").click()
+        page.locator("#record-edit-text").fill("完成一个可运行的原型（修改）")
+        page.locator("#record-edit-form button[type=submit]").click()
+        expect(page.locator(".record-row")).to_contain_text("原型（修改）")
 
         with page.expect_response(lambda res: res.request.method == "POST" and "/api/chat/stream" in res.url) as goal_chat:
             page.locator('[data-action="goal-ai"]').click()
         assert goal_chat.value.status == 200
+        assert "scene=goal%3A" in goal_chat.value.url
         expect(page.locator(".turn-group .assistant .message-bubble").last).to_contain_text("测试回复")
         expect(page.locator(".message-row.user .message-bubble").last).to_contain_text("我想和你聊聊这个目标：开发一款自己的游戏")
         assert "开发一款自己的游戏" in Gateway.requests[-1]["messages"][0]["content"]
         expect(page.locator(".primary-nav")).to_be_hidden()
         expect(page.locator("#chat-context-label")).to_have_text("开发一款自己的游戏")
+        expect(page.locator("#stop-button")).to_be_hidden()
         page.locator("#chat-return").click()
         expect(page.locator(".goal-detail-header h2")).to_have_text("开发一款自己的游戏")
 
@@ -159,7 +170,7 @@ def run_product_case(browser, base):
         page.locator("#learning-topic").fill("Python 异步编程")
         before_calls = len(Gateway.requests)
         with page.expect_response(lambda res: res.request.method == "POST" and res.url.endswith("/api/learning")) as created_learning:
-            page.locator("#learning-create-form button").click()
+            page.locator("#learning-create-form button[type=submit]").click()
         assert created_learning.value.status == 201
         expect(page.locator(".learning-workbench h1")).to_have_text("Python 异步编程")
         assert len(Gateway.requests) == before_calls
@@ -169,11 +180,13 @@ def run_product_case(browser, base):
         with page.expect_response(lambda res: res.request.method == "POST" and "/api/chat/stream" in res.url) as learning_chat:
             page.locator('[data-action="continue-learning"]').click()
         assert learning_chat.value.status == 200
+        assert "scene=learning%3A" in learning_chat.value.url
         expect(page.locator("#chat-stage")).to_be_visible()
         expect(page.locator(".turn-group .assistant .message-bubble").last).to_contain_text("测试回复")
         expect(page.locator(".message-row.user .message-bubble").last).to_have_text("我们继续学习「Python 异步编程」。")
         assert "理解事件循环并完成练习" in Gateway.requests[-1]["messages"][0]["content"]
         assert "已理解 Promise 与 async/await" in Gateway.requests[-1]["messages"][0]["content"]
+        assert not any(m.get("content") == "我想和你聊聊这个目标：开发一款自己的游戏" for m in Gateway.requests[-1]["messages"])
         expect(page.locator("#stop-button")).to_be_hidden()
         page.locator("#chat-return").click()
         expect(page.locator("textarea[name='notes']")).to_have_value("已理解 Promise 与 async/await")
@@ -181,6 +194,10 @@ def run_product_case(browser, base):
         expect(page.locator("#learning-list")).to_contain_text("Python 异步编程")
 
         page.evaluate("() => { window.realDateNow = Date.now; let now = Date.now(); Date.now = () => now; window.advanceTestClock = ms => { now += ms; }; }")
+        page.locator("#practice-start").click()
+        page.locator("#practice-finish").click()
+        expect(page.locator("#practice-hint")).to_contain_text("不足 1 秒")
+        page.locator("#practice-cancel").click()
         page.locator("#practice-duration").select_option("60")
         page.locator("#practice-start").click()
         page.evaluate("window.advanceTestClock(60000)")
@@ -199,6 +216,16 @@ def run_product_case(browser, base):
         expect(page.locator("#past-timeline")).to_contain_text("第一次原型测试成功")
         expect(page.locator("#past-timeline")).to_contain_text("呼吸觉察")
         expect(page.locator("#past-timeline")).to_contain_text("完成一个可运行的原型")
+        expect(page.locator(".timeline-entry time").first).to_contain_text(" · ")
+        assert "section=past" in page.url
+        page.locator('[data-action="history-goal"]').first.click()
+        expect(page.locator('[data-action="goal-back"]')).to_have_text("← 返回过去")
+        page.locator('[data-action="goal-back"]').click()
+        expect(page.locator(".porch h1")).to_have_text("过去")
+        page.locator('[data-action="history-learning"]').first.click()
+        expect(page.locator('[data-action="learning-back"]')).to_have_text("← 返回过去")
+        page.locator('[data-action="learning-back"]').click()
+        expect(page.locator(".porch h1")).to_have_text("过去")
         expect(page.locator("details")).to_have_count(0)
         page.locator('[data-filter="学习"]').click()
         expect(page.locator("#past-timeline")).not_to_contain_text("呼吸觉察")
@@ -208,19 +235,27 @@ def run_product_case(browser, base):
         with page.expect_response(lambda res: res.request.method == "POST" and "/api/chat/stream" in res.url) as analysis:
             page.locator("#past-analysis-form button").click()
         assert analysis.value.status == 200
+        assert "scene=review%3A" in analysis.value.url
         expect(page.locator(".turn-group .assistant .message-bubble").last).to_contain_text("测试回复")
         expect(page.locator(".message-row.user .message-bubble").last).to_have_text("分析我最近的学习、修炼和目标推进情况")
         assert "本轮参考资料" in Gateway.requests[-1]["messages"][0]["content"]
         assert "已理解 Promise 与 async/await" in Gateway.requests[-1]["messages"][0]["content"]
         expect(page.locator("#stop-button")).to_be_hidden()
         page.locator("#chat-return").click()
-        expect(page.locator("#past-analysis-question")).to_have_value("分析我最近的学习、修炼和目标推进情况")
+        expect(page.locator("#past-analysis-question")).to_have_value("")
         page.set_viewport_size({"width": 390, "height": 844})
         expect(page.locator(".brand")).to_be_visible()
         assert page.locator(".app-header").evaluate("(el) => el.scrollWidth <= el.clientWidth + 1")
         page.locator("#quiet-message").click()
+        expect(page.locator("#product-stage")).to_be_visible()
+        page.locator("#quiet-message").fill("这是一个新想法")
+        page.locator("#quiet-message").press("Enter")
         expect(page.locator("#chat-stage")).to_be_visible()
+        expect(page.locator("#message")).to_have_value("这是一个新想法")
+        expect(page.locator(".message-row.user .message-bubble")).not_to_contain_text("分析我最近的学习、修炼和目标推进情况")
         page.locator("#chat-return").click()
+        expect(page.locator(".porch h1")).to_have_text("过去")
+        page.reload()
         expect(page.locator(".porch h1")).to_have_text("过去")
         assert not errors, errors
         print("PASS: product spaces", flush=True)
