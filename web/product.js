@@ -86,7 +86,9 @@ function setChat(active,label=''){
     if(selected)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');
   });
 }
-function openChat(prompt='',send=false,context=null,label=''){
+async function openChat(prompt='',send=false,context=null,label='',scene=null){
+  const detail={scene,context,promise:null};window.dispatchEvent(new CustomEvent('becoming:select-chat',{detail}));
+  if(detail.promise&&!await detail.promise)return false;
   completeFirstRun();
   stage.querySelector('.first-run-intro')?.remove();
   if(!state.chatOpen)state.returnScroll=stage.scrollTop;
@@ -98,6 +100,7 @@ function openChat(prompt='',send=false,context=null,label=''){
   }
   $('message').focus();
   window.dispatchEvent(new Event('becoming:chat-visible'));
+  return true;
 }
 function closeChat(){
   if(new URLSearchParams(location.search).has('exploration')){window.dispatchEvent(new Event('becoming:return-exploration'));return;}
@@ -119,7 +122,7 @@ function quietInput(){
   return '<form class="quiet-input" id="quiet-form"><span class="quiet-dot" aria-hidden="true"></span><input id="quiet-message" maxlength="16000" aria-label="聊聊此刻的想法" placeholder="聊聊此刻的想法…" autocomplete="off"><button type="submit" aria-label="进入聊聊">↑</button></form>';
 }
 function bindPorch(){
-  $('quiet-form').addEventListener('submit',event=>{event.preventDefault();const input=$('quiet-message'),text=input.value.trim();input.value='';openChat(text);});
+  $('quiet-form').addEventListener('submit',event=>{event.preventDefault();const input=$('quiet-message'),text=input.value.trim();void openChat(text).then(ok=>{if(ok)input.value='';});});
   stage.querySelectorAll('.quick-create').forEach(form=>form.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();cancelCreate(form);}}));
 }
 function cancelCreate(form){
@@ -245,7 +248,7 @@ async function deleteLearning(){
 }
 async function continueLearning(id){
   const form=stage.querySelector('.learning-update-form');const record=form?await saveLearning(form):state.learning.find(item=>item.id===id);if(!record)return;
-  openChat('我们继续学习「'+record.topic+'」。',true,{instruction:'请根据用户之前的学习目标和笔记，从已有理解出发继续。避免重复已掌握内容；先确认当前疑问，再进行讲解或练习。',data:{topic:record.topic,intention:record.intention||'',previous_notes:record.notes||''}},record.topic);
+  openChat('我们继续学习「'+record.topic+'」。',true,{instruction:'请根据用户之前的学习目标和笔记，从已有理解出发继续。避免重复已掌握内容；先确认当前疑问，再进行讲解或练习。',data:{topic:record.topic,intention:record.intention||'',previous_notes:record.notes||''}},record.topic,'learning:'+record.id);
 }
 
 function practiceMode(mode){
@@ -333,8 +336,8 @@ async function analyzePast(event){
       goals:(data.goals||[]).slice(0,4).map(({text,status,created_at,updated_at,entries})=>({text:(text||'').slice(0,240),status,created_at,updated_at,entries:(entries||[]).slice(0,3).map(({kind,text,status,created_at})=>({kind,text:(text||'').slice(0,220),status,created_at}))})),
       meaning_explorations:(data.meaning_explorations||[]).slice(0,8).map(({created_at,turn_count})=>({created_at,turn_count}))
     };
-    $('past-analysis-question').value='';
-    openChat(question,true,{instruction:'请结合用户主动保存的历史记录分析当前问题。区分明确事实与推测；不要按记录数量评分，不要把缺少记录解释为没有发生，也不要为了得出成长结论而过度解读。证据不足时直接说明。',data:history},'历史回看');
+    const opened=await openChat(question,true,{instruction:'请结合用户主动保存的历史记录分析当前问题。区分明确事实与推测；不要按记录数量评分，不要把缺少记录解释为没有发生，也不要为了得出成长结论而过度解读。证据不足时直接说明。',data:history},'历史回看','review:'+crypto.randomUUID());
+    if(opened&&$('past-analysis-question'))$('past-analysis-question').value='';
   }catch(error){toast(error.message);}
 }
 
@@ -358,10 +361,10 @@ stage.addEventListener('click',event=>{
   else if(action==='goal-back')backTo('future');
   else if(action==='edit-item')editGoalItem(id);
   else if(action==='learning-delete')void deleteLearning();
-  else if(action==='goal-ai'&&state.selectedGoal)openChat('我想和你聊聊这个目标：'+state.selectedGoal.text,true,{instruction:'请结合你对用户的长期了解，先讨论目标背后的真实期待、现实约束和可行路径。不要默认生成严格任务清单，先交流，等用户需要时再规划。',data:{goal:state.selectedGoal.text,status:state.selectedGoal.status,items:(state.selectedGoal.items||[]).map(({kind,text,status})=>({kind,text:String(text||'').slice(0,500),status})).slice(0,16)}},state.selectedGoal.text);
+  else if(action==='goal-ai'&&state.selectedGoal)openChat('我想和你聊聊这个目标：'+state.selectedGoal.text,true,{instruction:'请结合你对用户的长期了解，先讨论目标背后的真实期待、现实约束和可行路径。不要默认生成严格任务清单，先交流，等用户需要时再规划。',data:{goal:state.selectedGoal.text,status:state.selectedGoal.status,items:(state.selectedGoal.items||[]).map(({kind,text,status})=>({kind,text:String(text||'').slice(0,500),status})).slice(0,16)}},state.selectedGoal.text,'goal:'+state.selectedGoal.id);
   else if(action==='goal-delete'&&state.selectedGoal)deleteGoal(state.selectedGoal.id);
   else if(action==='delete-item')deleteGoalItem(id);
-  else if(action==='prompt')openChat(button.dataset.prompt,true);
+  else if(action==='prompt')openChat(button.dataset.prompt,true,null,'认识自己','self:'+(button.dataset.prompt.includes('性格')?'patterns':button.dataset.prompt.includes('优势')?'strengths':'recent'));
   else if(action==='continue-learning')continueLearning(button.dataset.id);
   else if(action==='practice-start')startPractice();
   else if(action==='practice-mode')practiceMode(button.dataset.mode);
