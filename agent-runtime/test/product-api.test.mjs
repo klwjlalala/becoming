@@ -113,6 +113,18 @@ test('three-space product APIs persist goals, learning, practice and past record
     assert.equal(result.data.goals.length,1);
     assert.equal(result.data.goals[0].entries.length,2);
 
+    const note=await jsonRequest(base,'/api/fragments','POST',{text:'随手记下一念'});
+    assert.equal(note.response.status,201);assert.equal(note.data.record.source_role,'note');
+    const fragmentId=note.data.record.id;
+    const invalid=await jsonRequest(base,'/api/fragments','POST',{text:'伪造来源',source_role:'user',source_turn_id:'missing'});
+    assert.equal(invalid.response.status,400);
+    const changed=await jsonRequest(base,'/api/fragments/'+fragmentId,'PATCH',{text:'修改后的随手一念'});
+    assert.equal(changed.response.status,200);assert.equal(changed.data.record.text,'修改后的随手一念');
+    assert.equal((await jsonRequest(base,'/api/past')).data.fragments[0].text,'修改后的随手一念');
+    assert.equal((await jsonRequest(base,'/api/local-data/export')).data.fragments[0].id,fragmentId);
+    assert.equal((await jsonRequest(base,'/api/fragments/'+fragmentId,'DELETE')).response.status,200);
+    assert.deepEqual((await jsonRequest(base,'/api/fragments')).data.records,[]);
+
     result=await jsonRequest(base,'/api/goals/items/'+action.id,'DELETE');
     assert.equal(result.response.status,200);
     result=await jsonRequest(base,'/api/goals/'+goal.id);
@@ -159,6 +171,25 @@ test('learning and practice history survive SQLite reopen and reject unexpected 
     assert.equal(reopened.learningRecords()[0].topic,'认知心理学');
     assert.equal(reopened.practiceRecords()[0].id,practice.id);
     assert.equal(reopened.practiceRecords()[0].completed_seconds,45);
+    reopened.close();
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('curated fragments survive reopen and source-chat deletion; deleting a fragment leaves the original turn intact',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'becoming-fragments-')),path=join(dir,'agent.sqlite3');
+  try{
+    const store=new Store(path),turn=store.append('我的想法','一个启发');
+    const note=store.createFragment({text:'整理后的启发',source_role:'assistant',source_turn_id:turn.id});
+    assert.throws(()=>store.createFragment({text:'',source_role:'note'}));
+    assert.throws(()=>store.createFragment({text:'x'.repeat(4001)}));
+    const temp=store.createFragment({text:'我的想法',source_role:'user',source_turn_id:turn.id});
+    store.deleteFragment(temp.id);assert.equal(store.turn(turn.id).user,'我的想法');
+    store.close();
+    const reopened=new Store(path);assert.equal(reopened.fragments()[0].id,note.id);
+    reopened.deleteConversation('default');
+    assert.equal(reopened.fragments()[0].source_turn_id,null);
+    assert.equal(reopened.fragments()[0].source_role,'assistant');
+    assert.equal(reopened.fragments()[0].text,'整理后的启发');
     reopened.close();
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
