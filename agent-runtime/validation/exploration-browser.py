@@ -1,6 +1,7 @@
 """Real browser regression for issue #17, using a temporary DB and fake gateway."""
 import json
 import os
+import re
 from pathlib import Path
 import socket
 import subprocess
@@ -244,6 +245,7 @@ def run_product_case(browser, base):
         assert saved_practice.value.status == 201
         page.evaluate("() => { Date.now = window.realDateNow; delete window.realDateNow; delete window.advanceTestClock; }")
 
+        expect(page.locator("#practice-start")).to_be_visible()
         page.locator('[data-nav="past"]').click()
         expect(page.locator("#history-stats")).to_have_count(0)
         expect(page.locator(".porch h1")).to_have_text("过去")
@@ -520,6 +522,8 @@ def run_practice_audio_case(browser, base):
         page.locator("#practice-duration").select_option("60")
         page.locator("#practice-start").click()
         expect_tone(lambda tones: len(tones) == 3)
+        expect(page.locator("#practice-space")).to_have_class(re.compile(r"\bimmersive\b"))
+        page.locator('[data-action="practice-minimize"]').click()
         page.locator('[data-nav="future"]').click()
         page.evaluate("window.advanceTestClock(5000)")
         expect_tone(lambda tones: 330 in tones)
@@ -543,6 +547,115 @@ def run_practice_audio_case(browser, base):
         assert len(Gateway.requests) == before_calls
         assert not errors, errors
         print("PASS: offline practice audio cues, mute and reset preset", flush=True)
+    finally:
+        ctx.close()
+
+
+def run_compass_case(browser, base):
+    ctx = browser.new_context(viewport={"width": 1280, "height": 875}, reduced_motion="reduce")
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    try:
+        before_calls = len(Gateway.requests)
+        page.goto(base + "/?section=future")
+        expect(page.locator(".compass-vertex")).to_have_count(5)
+        expect(page.locator(".compass-dot")).to_have_count(0)
+        page.locator(".compass-vertex[data-id='1']").click()
+        expect(page.locator("#compass-editor")).to_be_visible()
+        page.locator("#compass-name").fill("自由创造")
+        page.locator("#compass-aspiration").select_option("重心")
+        page.locator("#compass-current").select_option("适中")
+        page.locator("#compass-note").fill("这是我自己填写的感悟")
+        expect(page.locator(".compass-dot")).to_have_count(2)
+        with page.expect_response(lambda res: res.request.method == "PUT" and res.url.endswith("/api/life-compass")) as saved:
+            page.locator("#compass-form button[type=submit]").click()
+        assert saved.value.status == 200
+        expect(page.locator("#compass-name")).to_have_value("自由创造")
+        page.locator(".goal-open").first.click()
+        expect(page.locator("#goal-dimension")).to_be_enabled()
+        with page.expect_response(lambda res: res.request.method == "PUT" and res.url.endswith("/dimension")) as linked:
+            page.locator("#goal-dimension").select_option("1")
+        assert linked.value.status == 200
+        expect(page.locator("#goal-dimension")).to_be_enabled()
+        page.locator('[data-action="goal-back"]').click()
+        expect(page.locator(".goal-dimension-tag").first).to_have_text("自由创造")
+        page.locator(".goal-open").first.hover()
+        expect(page.locator(".compass-vertex[data-id='1']")).to_have_class(re.compile("goal-highlight"))
+        page.reload()
+        expect(page.locator(".goal-dimension-tag").first).to_have_text("自由创造")
+        page.locator(".compass-vertex[data-id='1']").click()
+        expect(page.locator("#compass-note")).to_have_value("这是我自己填写的感悟")
+        expect(page.locator("#compass-current")).to_have_value("适中")
+        assert len(Gateway.requests) == before_calls
+        assert not errors, errors
+        print("PASS: life compass edits, goal linking and offline persistence", flush=True)
+    finally:
+        ctx.close()
+
+
+def run_immersive_case(browser, base):
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, reduced_motion="reduce")
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.add_init_script("""(() => {
+        window.noiseStarts=0;window.noiseStops=0;
+        const create=AudioContext.prototype.createBufferSource;
+        AudioContext.prototype.createBufferSource=function(){
+            const node=create.call(this),start=node.start.bind(node),stop=node.stop.bind(node);
+            node.start=(...args)=>{window.noiseStarts++;return start(...args)};
+            node.stop=(...args)=>{window.noiseStops++;return stop(...args)};
+            return node;
+        };
+    })()""")
+    try:
+        before_calls = len(Gateway.requests)
+        page.goto(base + "/?section=now")
+        page.evaluate("() => { let now = Date.now(); Date.now = () => now; window.advanceTestClock = ms => { now += ms; }; }")
+        page.locator("#practice-pattern").select_option("box")
+        page.locator("#practice-ambience").select_option("rain")
+        page.locator("#practice-start").click()
+        expect(page.locator("#practice-space")).to_have_attribute("aria-modal","true")
+        rect = page.locator("#practice-space").bounding_box()
+        assert abs(rect["x"]) < 2 and abs(rect["y"]) < 2 and abs(rect["width"]-390) < 2 and abs(rect["height"]-844) < 2, rect
+        expect(page.locator("#breath-phase")).to_have_text("吸气")
+        page.evaluate("window.advanceTestClock(4000)")
+        expect(page.locator("#breath-phase")).to_have_text("停顿")
+        page.evaluate("window.advanceTestClock(4000)")
+        expect(page.locator("#breath-phase")).to_have_text("呼气")
+        deadline = time.monotonic()+5
+        while page.evaluate("window.noiseStarts") < 1 and time.monotonic() < deadline:
+            page.wait_for_timeout(50)
+        assert page.evaluate("window.noiseStarts") == 1
+        page.locator("#practice-sound").uncheck()
+        assert page.evaluate("window.noiseStops") == 1
+        page.locator("#practice-finish").click()
+        page.locator("#practice-note").fill("此刻觉得平静")
+        with page.expect_response(lambda res: res.request.method=="POST" and res.url.endswith("/api/practice")) as saved:
+            page.locator("#practice-save").click()
+        assert saved.value.status == 201
+        expect(page.locator("#practice-start")).to_be_visible()
+        page.locator('[data-mode="grounding"]').click()
+        page.locator("#practice-start").click()
+        page.evaluate("window.advanceTestClock(30000)")
+        expect(page.locator("#practice-guide")).to_contain_text("5 样")
+        page.locator("#practice-finish").click()
+        page.locator("#practice-cancel").click()
+        page.locator('[data-mode="reset"]').click()
+        page.locator("#practice-start").click()
+        page.evaluate("window.advanceTestClock(120000)")
+        expect(page.locator("#practice-next")).to_be_visible()
+        page.locator("#practice-next").click()
+        expect(page.locator("#practice-clock")).to_have_text("15:00")
+        expect(page.locator("#practice-space")).to_have_attribute("data-mode","focus")
+        page.locator("#practice-finish").click()
+        page.locator("#practice-cancel").click()
+        page.locator('[data-nav="past"]').click()
+        expect(page.locator("#past-timeline")).to_contain_text("此刻觉得平静")
+        assert len(Gateway.requests)==before_calls
+        assert not errors, errors
+        print("PASS: immersive mobile practice, breath phases, rain lifecycle and optional note", flush=True)
     finally:
         ctx.close()
 
@@ -624,6 +737,8 @@ def main():
                         run_timeline_spacing_case(browser, base)
                         run_personal_fragments_case(browser, base)
                         run_practice_audio_case(browser, base)
+                        run_compass_case(browser, base)
+                        run_immersive_case(browser, base)
                     finally:
                         process.terminate()
                         process.wait(timeout=10)
