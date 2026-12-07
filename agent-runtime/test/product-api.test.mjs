@@ -125,6 +125,14 @@ test('three-space product APIs persist goals, learning, practice and past record
     assert.equal((await jsonRequest(base,'/api/fragments/'+fragmentId,'DELETE')).response.status,200);
     assert.deepEqual((await jsonRequest(base,'/api/fragments')).data.records,[]);
 
+    assert.equal((await jsonRequest(base,'/api/goals/'+goal.id+'/conclusion','POST',{text:'尚未结束'})).response.status,400);
+    assert.equal((await jsonRequest(base,'/api/goals/items/'+goal.id,'PATCH',{status:'abandoned'})).response.status,200);
+    const conclusion=await jsonRequest(base,'/api/goals/'+goal.id+'/conclusion','POST',{text:'选择放下也有意义'});
+    assert.equal(conclusion.response.status,201);assert.equal(conclusion.data.record.record_kind,'goal_closure');
+    assert.equal(conclusion.data.record.title,'已放下 · 开发一款自己的游戏');
+    assert.equal((await jsonRequest(base,'/api/past')).data.fragments[0].id,conclusion.data.record.id);
+    assert.equal((await jsonRequest(base,'/api/goals/items/'+goal.id,'PATCH',{status:'exploring'})).response.status,200);
+
     result=await jsonRequest(base,'/api/goals/items/'+action.id,'DELETE');
     assert.equal(result.response.status,200);
     result=await jsonRequest(base,'/api/goals/'+goal.id);
@@ -192,4 +200,24 @@ test('curated fragments survive reopen and source-chat deletion; deleting a frag
     assert.equal(reopened.fragments()[0].text,'整理后的启发');
     reopened.close();
   }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('typed review and goal conclusion snapshots validate provenance and survive deletion of source',()=>{
+  const store=new Store(':memory:');
+  const turn=store.append('普通聊天','不是回顾');
+  assert.throws(()=>store.createFragment({text:'不应保存为回顾',source_role:'assistant',source_turn_id:turn.id,record_kind:'review'}));
+  const scene=store.ensureWorkspaceConversation('review:00000000-0000-4000-8000-000000000001');
+  const reply=store.append('回看这段经历','# 阶段观察',[],scene);
+  assert.throws(()=>store.createFragment({text:'用户提问',source_role:'user',source_turn_id:reply.id,record_kind:'review'}));
+  const review=store.createFragment({text:'# 整理后的观察',source_role:'assistant',source_turn_id:reply.id,record_kind:'review'});
+  assert.equal(review.title,'阶段回顾');
+  assert.throws(()=>store.createFragment({text:'伪造结语',record_kind:'goal_closure'}));
+  assert.throws(()=>store.createGoalConclusion({text:'未收尾'},{status:'active',text:'目标'}));
+  const closure=store.createGoalConclusion({text:'结束后的思考'},{status:'completed',text:'目标'});
+  assert.equal(closure.title,'已实现 · 目标');
+  store.deleteConversation(scene);
+  const records=store.fragments();assert.equal(records.find(r=>r.id===review.id).source_turn_id,null);
+  assert.equal(records.find(r=>r.id===review.id).text,'# 整理后的观察');
+  assert.equal(records.find(r=>r.id===closure.id).record_kind,'goal_closure');
+  store.close();
 });
