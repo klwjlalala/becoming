@@ -47,7 +47,10 @@ export class Store {
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
-      CREATE INDEX IF NOT EXISTS personal_fragments_created ON personal_fragments(created_at DESC,id DESC);`);
+      CREATE INDEX IF NOT EXISTS personal_fragments_created ON personal_fragments(created_at DESC,id DESC);
+      CREATE TABLE IF NOT EXISTS life_compass(id INTEGER PRIMARY KEY CHECK(id=1),dimensions TEXT NOT NULL,updated_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS goal_dimensions(goal_id INTEGER PRIMARY KEY,dimension_id INTEGER NOT NULL CHECK(dimension_id BETWEEN 1 AND 5));`);
+
     if(!this.db.prepare('PRAGMA table_info(turns)').all().some(c=>c.name==='conversation_id'))this.db.exec("ALTER TABLE turns ADD COLUMN conversation_id TEXT NOT NULL DEFAULT 'default'");
     if(!this.db.prepare('PRAGMA table_info(turns)').all().some(c=>c.name==='assistant_blocks'))this.db.exec("ALTER TABLE turns ADD COLUMN assistant_blocks TEXT NOT NULL DEFAULT '[]'");
     if(!this.db.prepare('PRAGMA table_info(background_jobs)').all().some(c=>c.name==='priority'))this.db.exec('ALTER TABLE background_jobs ADD COLUMN priority INTEGER NOT NULL DEFAULT 0');
@@ -227,5 +230,27 @@ export class Store {
     return {...this.db.prepare('SELECT * FROM personal_fragments WHERE id=?').get(id)};
   }
   deleteFragment(id){return this.db.prepare('DELETE FROM personal_fragments WHERE id=?').run(id).changes>0;}
+  lifeCompass(){
+    const row=this.db.prepare('SELECT dimensions,updated_at FROM life_compass WHERE id=1').get();
+    const dimensions=row?JSON.parse(row.dimensions):['热爱与创造','深度关系','身心能量','认知视野','现实立足'].map((name,index)=>({id:index+1,name,aspiration:null,current:null,note:''}));
+    return {dimensions,updated_at:row?.updated_at??null,links:this.db.prepare('SELECT goal_id,dimension_id FROM goal_dimensions ORDER BY goal_id').all()};
+  }
+  updateLifeCompass(input){
+    if(!input||Object.keys(input).length!==1||!Array.isArray(input.dimensions)||input.dimensions.length!==5)throw Error('Invalid compass');
+    const allowed=[null,'少量','适中','较多','重心'];
+    const dimensions=input.dimensions.map((d,i)=>{
+      if(!d||Object.keys(d).some(k=>!['id','name','aspiration','current','note'].includes(k))||d.id!==i+1||typeof d.name!=='string'||!d.name.trim()||d.name.trim().length>24||!allowed.includes(d.aspiration)||!allowed.includes(d.current)||typeof d.note!=='string'||d.note.length>1000)throw Error('Invalid compass dimension');
+      return {id:d.id,name:d.name.trim(),aspiration:d.aspiration,current:d.current,note:d.note.trim()};
+    });
+    if(new Set(dimensions.map(d=>d.name)).size!==5)throw Error('Duplicate dimension');
+    this.db.prepare('INSERT INTO life_compass VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET dimensions=excluded.dimensions,updated_at=excluded.updated_at').run(JSON.stringify(dimensions),new Date().toISOString());
+    return this.lifeCompass();
+  }
+  setGoalDimension(goalId,dimensionId){
+    if(!Number.isSafeInteger(goalId)||goalId<1||!(dimensionId===null||Number.isInteger(dimensionId)&&dimensionId>=1&&dimensionId<=5))throw Error('Invalid goal dimension');
+    if(dimensionId===null)this.db.prepare('DELETE FROM goal_dimensions WHERE goal_id=?').run(goalId);
+    else this.db.prepare('INSERT INTO goal_dimensions VALUES(?,?) ON CONFLICT(goal_id) DO UPDATE SET dimension_id=excluded.dimension_id').run(goalId,dimensionId);
+    return this.lifeCompass();
+  }
   close(){this.db.close();}
 }
