@@ -98,7 +98,7 @@ async function openChat(prompt='',send=false,context=null,label='',scene=null){
   }else if(prompt){
     $('message').value=prompt;$('message').dispatchEvent(new Event('input',{bubbles:true}));
   }
-  $('message').focus();
+  $('message').focus({preventScroll:true});
   window.dispatchEvent(new Event('becoming:chat-visible'));
   return true;
 }
