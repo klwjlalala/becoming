@@ -79,7 +79,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px soli
 .message-action:hover{color:var(--accent)}.retry-action{color:var(--accent-strong);font-weight:650}
 .streaming-placeholder{color:var(--muted);font-style:italic}
 .highlighted{animation:highlight 2.5s ease-out;border-radius:14px}
-@keyframes appear{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+@keyframes appear{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
 @keyframes highlight{0%,30%{background:color-mix(in srgb,var(--accent) 13%,transparent)}100%{background:transparent}}
 .composer{width:min(100%,900px);padding:12px 0 15px;background:var(--page)}
 .composer-shell{border:1px solid var(--line);border-radius:17px;background:var(--surface);box-shadow:var(--shadow);padding:12px 13px 10px;transition:border-color .18s,box-shadow .18s}
@@ -815,3 +815,8 @@ html,body,.app-shell{background:var(--ground)}
 .toast{bottom:84px}
 @media(max-width:760px){.app-header .primary-nav{min-width:110px}.life-compass{max-width:380px}.practice-focus.immersive .practice-minimize{position:static;align-self:flex-start}.practice-focus.immersive{padding:15px 18px;justify-content:flex-start}.practice-focus.immersive .breath-orb{width:190px;height:190px}.practice-focus.immersive .practice-audio-controls{gap:10px}}
 @media(prefers-reduced-motion:reduce){.practice-focus.immersive,.porch,.workbench,.action-check input:checked{animation:none!important}.flower-petals,.practice-progress,.app-header .primary-nav:after{transition:none!important}}
+
+/* A transformed ancestor would clip the fixed practice surface. */
+:root.practice-immersive .porch{animation:none;transform:none}
+.breath-orb.hold.hold-expanded .flower-petals{transform:scale(1.08)}
+.breath-orb.hold:not(.hold-expanded) .flower-petals{transform:scale(.73)}
