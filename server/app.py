@@ -66,7 +66,11 @@ class ImageGenerationRequest(BaseModel):
     size: Literal["1024x1024","1024x1536","1536x1024"] = "1024x1024"
 
 @app.get("/health")
-def health(): return {"ok":True}
+def health():
+    base=os.environ.get("BECOMING_BASE_URL",os.environ.get("BECOMING_MODEL_BASE_URL","https://api.openai.com/v1"))
+    parsed=urlparse(base)
+    configured=bool((os.environ.get("BECOMING_API_KEY") or os.environ.get("BECOMING_MODEL_API_KEY")) and os.environ.get("BECOMING_MODEL") and parsed.hostname and not (parsed.username or parsed.password or parsed.query or parsed.fragment) and (parsed.scheme=="https" or (parsed.scheme=="http" and parsed.hostname in ("localhost","127.0.0.1","::1"))))
+    return {"ok":True,"model_configured":configured}
 
 @app.post("/v1/llm/complete")
 def llm(request: Completion):
