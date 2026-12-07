@@ -457,7 +457,8 @@ def run_personal_fragments_case(browser, base):
         expect(page.locator("#fragment-source")).to_contain_text("回应")
         page.locator("#fragment-close").click()
         with urllib.request.urlopen(base + "/api/fragments") as response:
-            assert len(json.load(response)["records"]) == 2
+            records = json.load(response)["records"]
+            assert len([record for record in records if record["record_kind"] == "fragment"]) == 2
         assistant.get_by_role("button", name="留存为片段").click()
         page.locator("#fragment-text").fill("从回应整理出的启发")
         page.locator("#fragment-form button[type=submit]").click()
