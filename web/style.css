@@ -714,3 +714,20 @@ html,body,.app-shell{background:var(--ground)}
 :root[data-space="past"] .porch-grid{padding-bottom:24px;scroll-padding-bottom:24px}
 :root[data-space="past"] .quiet-input{margin-top:24px}
 @media(max-width:760px){:root[data-space="past"] .quiet-input{margin-top:20px}}
+
+/* #29: personal fragments and quiet offline practice controls */
+.past-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.past-heading .new-link{margin:0;white-space:nowrap}
+.timeline-filters{flex-wrap:wrap}
+.timeline-entry.personal-fragment{padding:18px 0 18px 14px;border-left:2px solid var(--line)}
+.personal-fragment>p{color:var(--ink);font-size:15px;line-height:1.85}
+.timeline-system .timeline-title,.timeline-system p{color:var(--muted)}
+.fragment-actions{display:flex;gap:12px;justify-content:flex-end}
+.fragment-actions button{font-size:12px}
+.fragment-source,.practice-guide{font-size:13px;line-height:1.7;color:var(--muted);margin:0 0 12px}
+#fragment-text{width:100%;box-sizing:border-box;resize:vertical;padding:12px;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:8px;font:inherit;margin-bottom:16px}
+.practice-audio-controls{display:flex;align-items:center;justify-content:center;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.practice-audio-controls label{display:flex;align-items:center;gap:5px}
+.practice-audio-controls input{accent-color:var(--accent)}
+.practice-guide{margin:0;text-align:center}
+.message-actions{flex-wrap:wrap}
