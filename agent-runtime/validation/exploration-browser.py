@@ -653,6 +653,22 @@ def run_immersive_case(browser, base):
         page.locator("#practice-cancel").click()
         page.locator('[data-nav="past"]').click()
         expect(page.locator("#past-timeline")).to_contain_text("此刻觉得平静")
+        page.locator('[data-nav="now"]').click()
+        page.locator('[data-action="emotion-paper"]').click()
+        page.locator('#emotion-paper-form textarea[name="fact"]').fill("一件让我不舒服的事")
+        page.locator('#emotion-paper-form textarea[name="feeling"]').fill("有点委屈")
+        page.locator('#emotion-paper-form textarea[name="need"]').fill("需要一点时间")
+        page.locator('[data-action="emotion-chat"]').click()
+        expect(page.locator("#message")).to_have_value(re.compile("有点委屈"))
+        assert len(Gateway.requests)==before_calls
+        page.locator("#chat-return").click()
+        page.locator('[data-action="emotion-save"]').click()
+        expect(page.locator("#fragment-text")).to_have_value(re.compile("需要一点时间"))
+        page.locator("#fragment-form button[type=submit]").click()
+        expect(page.locator("#fragment-dialog")).to_be_hidden()
+        page.locator('[data-action="emotion-release"]').click()
+        page.locator('[data-nav="past"]').click()
+        expect(page.locator("#past-timeline")).to_contain_text("需要一点时间")
         assert len(Gateway.requests)==before_calls
         assert not errors, errors
         print("PASS: immersive mobile practice, breath phases, rain lifecycle and optional note", flush=True)
