@@ -82,6 +82,26 @@ export class PersonalUnderstanding{
  list(){
   return this.db.prepare("SELECT c.id,v.version,v.content,v.dimension,v.basis,v.scope_json,v.temporal_scope,v.support_level,v.user_validation,v.status,v.id AS version_id,c.updated_at FROM understanding_claims c JOIN understanding_claim_versions v ON v.claim_id=c.id AND v.version=c.current_version WHERE c.status IN ('active','disputed') AND v.status IN ('active','disputed') AND EXISTS(SELECT 1 FROM understanding_claim_evidence ce WHERE ce.claim_version_id=v.id) ORDER BY c.updated_at DESC,c.id").all().map(r=>this.decode(r));
  }
+ userReview(id,{version,action,content}){
+  check(typeof id==='string'&&integer(version)&&['confirm','reject','revise','delete'].includes(action),'Invalid review');
+  if(action==='revise')check(text(content,500)&&safe(content),'Invalid or sensitive revision');
+  return this.store.transaction(()=>{
+   const old=this.current(id);check(old&&old.version===version&&['active','disputed'].includes(old.status),'Claim changed');
+   if(action==='delete'){this.db.prepare('DELETE FROM understanding_claims WHERE id=?').run(id);return null;}
+   if(action==='revise'){
+    // The edited text is a direct user statement, not a model-generated inference.
+    const conversationId=this.store.ensureWorkspaceConversation('self:edits'),turnId=randomUUID(),time=now(),quote=content.trim();
+    this.db.prepare('INSERT INTO turns(id,user,assistant,created_at,conversation_id) VALUES(?,?,?,?,?)').run(turnId,quote,'已记录你对这条个人理解的修订。',time,conversationId);
+    const evidenceId=this.insertEvidence({turn_id:turnId,recorded_at:time},{quote,kind:'correction',event_time:null});
+    this.writeVersion(id,old,{...old,content:quote,basis:'explicit_statement',scope:{},temporal_scope:'用户当前表达'},'active','confirmed','SUPERSEDE','用户直接修订',[[evidenceId,'support']],false);
+   }else{
+    const confirmed=action==='confirm';
+    this.writeVersion(id,old,old,confirmed?'active':'rejected',confirmed?'confirmed':'rejected',confirmed?'CONFIRM':'REJECT',confirmed?'用户在界面认同':'用户在界面否定',[],true);
+   }
+   this.db.prepare("UPDATE understanding_pending_confirmations SET status='expired',resolved_at=? WHERE claim_id=? AND status='pending'").run(now(),id);
+   return this.current(id);
+  });
+ }
  history(id){return this.db.prepare('SELECT * FROM understanding_claim_versions WHERE claim_id=? ORDER BY version').all(id).map(v=>({...v,evidence:this.evidence(v.id)}));}
  revisions(id){return this.db.prepare('SELECT * FROM understanding_revisions WHERE claim_id=? ORDER BY id').all(id);}
  overlap(q,c,n=4){const x=terms(c.content+' '+this.evidence(c.version_id,n).map(e=>e.quote).join(' ')+' '+JSON.stringify(c.scope));return [...q].filter(t=>x.has(t)).length;}
