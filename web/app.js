@@ -3,7 +3,7 @@ const welcomeNode = $('welcome');
 const explorationId=new URLSearchParams(location.search).get('exploration');
 let workspaceScene=null,workspaceContext=null,chatSwitching=false,historyGeneration=0;
 const drafts=new Map();
-const explorationPath=path=>{const key=explorationId?'exploration':workspaceScene?'scene':null;return key?path+(path.includes('?')?'&':'?')+key+'='+encodeURIComponent(explorationId||workspaceScene):path;};
+const explorationPath=path=>{const scoped=/^\/api\/(?:history|search|requests\/|chat\/)/.test(path);const key=explorationId?'exploration':workspaceScene&&scoped?'scene':null;return key?path+(path.includes('?')?'&':'?')+key+'='+encodeURIComponent(explorationId||workspaceScene):path;};
 const scopeKey=()=>explorationId||workspaceScene||'default';
 const goExploration=(id,start=false)=>{if(!explorationId)sessionStorage.setItem('becoming-exploration-return',document.documentElement.dataset.space==='chat'?'chat':(localStorage.getItem('becoming-section')||'future'));location.href='/?exploration='+encodeURIComponent(id)+(start?'#start':'');};
 const returnFromExploration=()=>{const section=sessionStorage.getItem('becoming-exploration-return');location.href=section&&section!=='chat'?'/?section='+encodeURIComponent(section):'/?chat=1';};
