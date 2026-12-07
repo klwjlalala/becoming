@@ -246,6 +246,24 @@ function renderAssistantContent(container,text,blocks=[]){
   const clean=withoutImageLinks(rest,blocks);if(clean)container.append(renderMarkdown(clean));
   renderContentBlocks(container,trailing);
 }
+function openFragmentEditor({text='',source_role='note',source_turn_id=null,id=null}={}){
+  const dialog=$('fragment-dialog'),form=$('fragment-form'),input=$('fragment-text'),button=form.querySelector('[type=submit]');
+  if(dialog.open||button.disabled)return;
+  $('fragment-heading').textContent=id?'编辑片段':source_role==='note'?'随手一念':'留存为片段';
+  $('fragment-source').textContent=source_role==='assistant'?'源自一次回应 · 可整理后留存':source_role==='user'?'源自你的表达 · 可整理后留存':'只记录此刻的想法，不发起对话';
+  input.value=text;dialog.showModal();input.focus({preventScroll:true});
+  form.onsubmit=async event=>{
+    event.preventDefault();const content=input.value.trim();
+    if(!content||content.length>4000){toast('请输入 1–4000 字的片段');return;}
+    button.disabled=true;
+    try{
+      await api('/api/fragments'+(id?'/'+encodeURIComponent(id):''),{method:id?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(id?{text:content}:{text:content,source_role,source_turn_id})});
+      dialog.close();toast('已记入过去');window.dispatchEvent(new Event('becoming:fragments-changed'));
+    }catch(error){toast(error.message);}finally{button.disabled=false;}
+  };
+}
+$('fragment-close').addEventListener('click',()=>$('fragment-dialog').close());
+window.addEventListener('becoming:edit-fragment',event=>openFragmentEditor(event.detail));
 function createMessage(role,text,turnId=null,createdAt=null,contentBlocks=[]){
   const row=document.createElement('article');row.className='message-row '+role;
   if(turnId)row.dataset.turnId=turnId;
@@ -265,6 +283,12 @@ function createMessage(role,text,turnId=null,createdAt=null,contentBlocks=[]){
     actions.append(makeButton('复制','message-action',async()=>{
       try{await navigator.clipboard.writeText(bubble.dataset.copyText||bubble.textContent);toast('已复制回复');}
       catch{toast('当前环境无法访问剪贴板');}
+    }));
+  }
+  if(turnId&&text){
+    actions.append(makeButton('留存为片段','message-action',()=>{
+      const selection=window.getSelection(),selected=selection?.anchorNode&&bubble.contains(selection.anchorNode)&&bubble.contains(selection.focusNode)?selection.toString().trim():'';
+      openFragmentEditor({text:selected||text,source_role:role,source_turn_id:turnId});
     }));
   }
   if(role==='assistant'&&turnId&&text&&(workspaceScene?.startsWith('goal:')||workspaceScene?.startsWith('learning:'))){
