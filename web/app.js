@@ -1,7 +1,10 @@
 const $ = id => document.getElementById(id);
 const welcomeNode = $('welcome');
 const explorationId=new URLSearchParams(location.search).get('exploration');
-const explorationPath=path=>explorationId?path+(path.includes('?')?'&':'?')+'exploration='+encodeURIComponent(explorationId):path;
+let workspaceScene=null,workspaceContext=null,chatSwitching=false,historyGeneration=0;
+const drafts=new Map();
+const explorationPath=path=>{const key=explorationId?'exploration':workspaceScene?'scene':null;return key?path+(path.includes('?')?'&':'?')+key+'='+encodeURIComponent(explorationId||workspaceScene):path;};
+const scopeKey=()=>explorationId||workspaceScene||'default';
 const goExploration=(id,start=false)=>{if(!explorationId)sessionStorage.setItem('becoming-exploration-return',document.documentElement.dataset.space==='chat'?'chat':(localStorage.getItem('becoming-section')||'future'));location.href='/?exploration='+encodeURIComponent(id)+(start?'#start':'');};
 const returnFromExploration=()=>{const section=sessionStorage.getItem('becoming-exploration-return');location.href=section&&section!=='chat'?'/?section='+encodeURIComponent(section):'/?chat=1';};
 const MEANING_START='开始人生意义探索';
@@ -305,7 +308,7 @@ function renderTurn(turn,container,pending=null){
 function renderHistory(turns,{pending=null,highlightId=null,keepScroll=false}={}){
   const history=$('history'),welcome=welcomeNode,oldHeight=history.scrollHeight,oldTop=history.scrollTop;
   history.replaceChildren();
-  if(!turns.length){welcome.hidden=false;history.append(welcome);}
+  if(!turns.length){if(workspaceScene){const empty=document.createElement('p');empty.className='scene-empty';empty.textContent='开始这次探讨';history.append(empty);welcome.hidden=true;}else{welcome.hidden=false;history.append(welcome);}}
   else welcome.hidden=true;
   let lastDate='';
   turns.forEach((turn,index)=>{
@@ -320,7 +323,9 @@ function renderHistory(turns,{pending=null,highlightId=null,keepScroll=false}={}
   else history.scrollTop=history.scrollHeight;
 }
 async function loadHistory({scroll=true,around=null}={}){
+  const generation=++historyGeneration;
   const page=await api(around?'/api/history?around='+encodeURIComponent(around):'/api/history');
+  if(generation!==historyGeneration)return;
   state.turns=page.turns||[];state.before=page.before??null;
   state.hasMore=around?!!page.has_more_before:!!page.has_more;
   state.pendingGrowth=page.pending_growth||null;
@@ -328,11 +333,13 @@ async function loadHistory({scroll=true,around=null}={}){
   if(scroll)$('history').scrollTop=$('history').scrollHeight;
 }
 async function loadOlder(){
-  if(!state.before||!state.hasMore||state.busy)return;
+  if(!state.before||!state.hasMore||state.busy||chatSwitching)return;
+  const scope=scopeKey();
   const button=$('load-older');button.disabled=true;
   const previousHeight=$('history').scrollHeight,previousTop=$('history').scrollTop;
   try{
     const page=await api('/api/history?before='+encodeURIComponent(state.before));
+    if(scope!==scopeKey())return;
     state.turns=[...page.turns,...state.turns];state.before=page.before??null;state.hasMore=!!page.has_more;
     renderHistory(state.turns,{pending:state.pendingGrowth,keepScroll:true});
     $('history').scrollTop=previousTop+($('history').scrollHeight-previousHeight);
@@ -427,7 +434,8 @@ async function runRequest(text,requestId,group,assistant,context=null){
   }
 }
 function sendMessage(raw,context=null){
-  const text=(raw??$('message').value).trim();if(!text||state.busy)return;
+  const text=(raw??$('message').value).trim();if(!text||state.busy||chatSwitching)return;
+  context=context??workspaceContext;
   if(explorationId&&!state.turns.length&&text!==MEANING_START){toast('请先开始人生意义探索');return;}
   if(state.demo){state.demo=false;$('demo-notice').hidden=true;$('history').replaceChildren();}
   $('message').value='';resizeComposer();
@@ -436,7 +444,7 @@ function sendMessage(raw,context=null){
 }
 function updateSendState(){
   const hasText=$('message').value.trim().length>0;
-  $('send-button').disabled=!hasText||state.busy;
+  $('send-button').disabled=!hasText||state.busy||chatSwitching;
   $('char-count').textContent=$('message').value.length+' / 16000';
 }
 function resizeComposer(){
@@ -577,6 +585,26 @@ if(explorationId){
 }else if(localStorage.getItem('becoming-meaning-intro-skipped')==='1')$('meaning-intro').hidden=true;
 
 $('chat-form').addEventListener('submit',event=>{event.preventDefault();sendMessage();});
+async function selectChat(scene,context){
+  if(explorationId)return true;
+  if(state.busy||chatSwitching){toast('请先结束或停止当前回复');return false;}
+  if(scene===workspaceScene){workspaceContext=context;return true;}
+  chatSwitching=true;updateSendState();
+  const oldScene=workspaceScene,oldContext=workspaceContext;
+  try{
+    if(scene){
+      const response=await fetch('/api/workspace-conversations',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scene})});
+      if(!response.ok)throw Error('无法打开此工作台对话');
+    }
+    drafts.set(scopeKey(),$('message').value);
+    workspaceScene=scene;workspaceContext=context;state.demo=false;$('demo-notice').hidden=true;
+    await loadHistory({scroll:true});
+    $('message').value=drafts.get(scopeKey())||'';resizeComposer();
+    return true;
+  }catch(error){workspaceScene=oldScene;workspaceContext=oldContext;toast(error.message);return false;}
+  finally{chatSwitching=false;updateSendState();}
+}
+window.addEventListener('becoming:select-chat',event=>{event.detail.promise=selectChat(event.detail.scene??null,event.detail.context??null);});
 window.addEventListener('becoming:send-message',event=>{const text=event.detail?.text;if(typeof text==='string'&&text.trim())sendMessage(text,event.detail?.context??null);});
 $('message').addEventListener('input',resizeComposer);
 $('message').addEventListener('keydown',event=>{
