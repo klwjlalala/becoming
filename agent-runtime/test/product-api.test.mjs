@@ -59,6 +59,22 @@ test('three-space product APIs persist goals, learning, practice and past record
     assert.equal(result.response.status,201);
     const goal=result.data.goal;assert.equal(goal.text,'开发一款自己的游戏');assert.equal(goal.status,'active');
 
+    const compass=await jsonRequest(base,'/api/life-compass');
+    assert.equal(compass.response.status,200);assert.equal(compass.data.dimensions.length,5);
+    assert.ok(compass.data.dimensions.every(d=>d.current===null&&d.aspiration===null));
+    const dimensions=compass.data.dimensions.map((d,i)=>i===0?{...d,name:'自由创造',current:'适中',aspiration:'重心',note:'自己定义的方向'}:d);
+    assert.equal((await jsonRequest(base,'/api/life-compass','PUT',{dimensions})).response.status,200);
+    assert.equal((await jsonRequest(base,'/api/life-compass','PUT',{dimensions:dimensions.map(d=>({...d,current:99}))})).response.status,400);
+    assert.equal((await jsonRequest(base,'/api/goals/999999/dimension','PUT',{dimension_id:1})).response.status,400);
+    assert.equal((await jsonRequest(base,'/api/goals/'+goal.id+'/dimension','PUT',{dimension_id:9})).response.status,400);
+    assert.equal((await jsonRequest(base,'/api/goals/'+goal.id+'/dimension','PUT',{dimension_id:1})).response.status,200);
+    assert.equal((await jsonRequest(base,'/api/life-compass')).data.links[0].goal_id,goal.id);
+    assert.equal((await jsonRequest(base,'/api/local-data/export')).data.life_compass.dimensions[0].name,'自由创造');
+    assert.equal((await jsonRequest(base,'/api/goals/'+goal.id+'/dimension','PUT',{dimension_id:null})).response.status,200);
+    assert.deepEqual((await jsonRequest(base,'/api/life-compass')).data.links,[]);
+    const forbidden=await fetch(base+'/api/life-compass',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({dimensions})});
+    assert.equal(forbidden.status,403);
+
     result=await jsonRequest(base,'/api/goals/'+goal.id+'/actions','POST',{text:'完成一个可运行的原型'});
     assert.equal(result.response.status,201);
     const action=result.data.record;assert.equal(action.kind,'action');assert.equal(action.status,'pending');
@@ -220,4 +236,22 @@ test('typed review and goal conclusion snapshots validate provenance and survive
   assert.equal(records.find(r=>r.id===review.id).text,'# 整理后的观察');
   assert.equal(records.find(r=>r.id===closure.id).record_kind,'goal_closure');
   store.close();
+});
+
+test('life compass persists editable qualitative dimensions and links without filling unknown values',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'becoming-compass-')),path=join(dir,'agent.sqlite3');
+  try{
+    const first=new Store(path);
+    const original=first.lifeCompass();
+    const dimensions=original.dimensions.map((d,i)=>i===2?{...d,name:'休息与健康',aspiration:'较多',current:null,note:'我希望拥有恢复的时间'}:d);
+    first.updateLifeCompass({dimensions});first.setGoalDimension(100,3);
+    assert.throws(()=>first.updateLifeCompass({dimensions:dimensions.map(d=>({...d,name:'重复'}))}));
+    assert.throws(()=>first.setGoalDimension(100,0));
+    first.close();
+    const reopened=new Store(path);
+    assert.deepEqual(reopened.lifeCompass().dimensions,dimensions);
+    assert.deepEqual(reopened.lifeCompass().links.map(x=>({...x})),[{goal_id:100,dimension_id:3}]);
+    reopened.setGoalDimension(100,null);assert.deepEqual(reopened.lifeCompass().links,[]);
+    reopened.close();
+  }finally{rmSync(dir,{recursive:true,force:true});}
 });
