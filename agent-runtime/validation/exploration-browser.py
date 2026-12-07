@@ -128,6 +128,11 @@ def run_product_case(browser, base):
         assert created_goal.value.status == 201
         expect(page.locator(".goal-detail-header h2")).to_contain_text("开发一款自己的游戏")
 
+        page.locator("#goal-motivation").fill("自由创作")
+        page.locator("#goal-motivation-form button").click()
+        expect(page.locator("#goal-motivation")).to_have_value("自由创作")
+        page.locator("#goal-status").select_option("exploring")
+        expect(page.locator("#goal-status")).to_have_value("exploring")
         page.locator("#goal-action-form input").fill("完成一个可运行的原型")
         with page.expect_response(lambda res: res.request.method == "POST" and "/actions" in res.url) as created_action:
             page.locator("#goal-action-form button").click()
@@ -157,8 +162,16 @@ def run_product_case(browser, base):
         expect(page.locator(".primary-nav")).to_be_hidden()
         expect(page.locator("#chat-context-label")).to_have_text("开发一款自己的游戏")
         expect(page.locator("#stop-button")).to_be_hidden()
+        page.get_by_role("button",name="采纳为下一步").click()
+        page.locator("#record-edit-text").fill("收录的一条行动")
+        page.locator("#record-edit-form button[type=submit]").click()
+        expect(page.locator("#record-edit-dialog")).to_be_hidden()
         page.locator("#chat-return").click()
         expect(page.locator(".goal-detail-header h2")).to_have_text("开发一款自己的游戏")
+        expect(page.locator(".record-row").filter(has_text="收录的一条行动")).to_be_visible()
+        page.once("dialog",lambda dialog:dialog.accept())
+        page.locator(".record-row").filter(has_text="收录的一条行动").locator("[data-action=delete-item]").click()
+        expect(page.locator(".record-row").filter(has_text="收录的一条行动")).to_have_count(0)
 
         page.locator('[data-nav="now"]').click()
         expect(page.locator(".porch h1")).to_have_text("现在")
@@ -188,8 +201,12 @@ def run_product_case(browser, base):
         assert "已理解 Promise 与 async/await" in Gateway.requests[-1]["messages"][0]["content"]
         assert not any(m.get("content") == "我想和你聊聊这个目标：开发一款自己的游戏" for m in Gateway.requests[-1]["messages"])
         expect(page.locator("#stop-button")).to_be_hidden()
+        page.get_by_role("button",name="收进笔记").click()
+        page.locator("#record-edit-text").fill("补充的一条说明")
+        page.locator("#record-edit-form button[type=submit]").click()
+        expect(page.locator("#record-edit-dialog")).to_be_hidden()
         page.locator("#chat-return").click()
-        expect(page.locator("textarea[name='notes']")).to_have_value("已理解 Promise 与 async/await")
+        expect(page.locator("textarea[name='notes']")).to_have_value("已理解 Promise 与 async/await\n\n补充的一条说明")
         page.locator('[data-action="learning-back"]').click()
         expect(page.locator("#learning-list")).to_contain_text("Python 异步编程")
 
@@ -257,6 +274,11 @@ def run_product_case(browser, base):
         expect(page.locator(".porch h1")).to_have_text("过去")
         page.reload()
         expect(page.locator(".porch h1")).to_have_text("过去")
+        page.locator("#settings-button").click()
+        expect(page.locator("#settings-dialog")).to_be_visible()
+        expect(page.locator("#settings-model-status")).not_to_have_text("正在读取状态…")
+        expect(page.locator("#settings-clear-chat")).to_be_visible()
+        page.locator("#settings-close").click()
         assert not errors, errors
         print("PASS: product spaces", flush=True)
     finally:
