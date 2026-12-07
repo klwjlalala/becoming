@@ -130,7 +130,7 @@ createServer(async(req,res)=>{
   }
   if(req.method==='POST'&&p==='/api/goals'){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
-    try{const input=await body(req),result=growth.store.apply(growth.store.prepare('create_goal',{text:input.text}));return json(res,201,{goal:result.record});}
+    try{const input=await body(req),result=growth.store.apply(growth.store.prepare('create_goal',{text:input.text,...(Object.hasOwn(input,'motivation')?{motivation:input.motivation}:{})}));return json(res,201,{goal:result.record});}
     catch{return json(res,400,{error:'Unable to create goal'});}
   }
   const goalChildMatch=p.match(/^\/api\/goals\/(\d+)\/(actions|reflections)$/);
@@ -149,6 +149,7 @@ createServer(async(req,res)=>{
       const input=await body(req),args={id:Number(goalItemMatch[1])};
       if(Object.hasOwn(input,'text'))args.text=input.text;
       if(Object.hasOwn(input,'status'))args.status=input.status;
+      if(Object.hasOwn(input,'motivation'))args.motivation=input.motivation;
       const result=growth.store.apply(growth.store.prepare('update_item',args));
       return json(res,200,{record:result.record});
     }catch{return json(res,400,{error:'Unable to update goal record'});}
