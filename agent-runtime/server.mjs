@@ -195,6 +195,16 @@ createServer(async(req,res)=>{
   }
   if(req.method==='GET'&&p==='/api/memories')return json(res,200,{memories:memory?.list()||[]});
   if(req.method==='GET'&&p==='/api/understanding')return json(res,200,{claims:understanding?.list()||[]});
+  if(req.method==='GET'&&p==='/api/self-understanding'){
+    return json(res,200,{enabled:!!understanding,claims:understanding?.list().map(claim=>understanding.payload(claim))||[]});
+  }
+  const claimMatch=p.match(/^\/api\/self-understanding\/([0-9a-f]{32})$/);
+  if(req.method==='PATCH'&&claimMatch){
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    if(!understanding)return json(res,503,{error:'Personal understanding is disabled'});
+    try{const input=await body(req);if(!input||Object.keys(input).some(key=>!['version','action','content'].includes(key)))throw Error();const claim=understanding.userReview(claimMatch[1],input);return json(res,200,{claim:claim?understanding.payload(claim):null});}
+    catch{return json(res,409,{error:'理解已变化，或修订内容不符合要求，请重新读取后尝试'});}
+  }
   if(req.method==='GET'&&p==='/api/jobs')return json(res,200,{jobs:store.jobs()});
   if(req.method==='POST'&&p==='/api/chat/stream'){
     if(req.headers.origin!=='http://'+host||!req.headers['content-type']?.startsWith('application/json'))return json(res,403,{error:'Invalid request origin'});
