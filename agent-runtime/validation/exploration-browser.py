@@ -466,6 +466,17 @@ def run_practice_audio_case(browser, base):
             return osc;
         };
     })()""")
+    def expect_tone(predicate):
+        # Poll actual oscillator starts without Playwright's in-page eval
+        # predicate, which may be blocked by the application's strict CSP.
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            tones = page.evaluate("() => window.practiceTones")
+            if predicate(tones):
+                return
+            page.wait_for_timeout(50)
+        raise AssertionError(f"Expected practice audio cue, got {tones}")
+
     try:
         page.goto(base + "/?section=now")
         page.evaluate("() => { let now = Date.now(); Date.now = () => now; window.advanceTestClock = ms => { now += ms; }; }")
@@ -475,12 +486,12 @@ def run_practice_audio_case(browser, base):
         page.locator("#practice-rhythm").check()
         page.locator("#practice-duration").select_option("60")
         page.locator("#practice-start").click()
-        page.wait_for_function("() => window.practiceTones.length === 3")
+        expect_tone(lambda tones: len(tones) == 3)
         page.locator('[data-nav="future"]').click()
         page.evaluate("window.advanceTestClock(5000)")
-        page.wait_for_function("() => window.practiceTones.includes(330)")
+        expect_tone(lambda tones: 330 in tones)
         page.evaluate("window.advanceTestClock(55000)")
-        page.wait_for_function("() => window.practiceTones.includes(392)")
+        expect_tone(lambda tones: 392 in tones)
         page.locator('[data-nav="now"]').click()
         expect(page.locator("#practice-save")).to_be_visible()
         page.locator("#practice-cancel").click()
