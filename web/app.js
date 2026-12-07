@@ -624,7 +624,24 @@ document.querySelectorAll('[data-nav]').forEach(button=>button.addEventListener(
   window.dispatchEvent(new CustomEvent('becoming:navigate',{detail:{section:button.dataset.nav}}));
 }));
 $('global-chat-button').addEventListener('click',()=>window.dispatchEvent(new CustomEvent('becoming:toggle-chat')));
-$('settings-button').addEventListener('click',()=>$('settings-dialog').showModal());
+async function readModelStatus(){
+  const node=$('settings-model-status');node.textContent='正在读取状态…';
+  try{const {gateway_reachable,model_configured}=await api('/api/model-status');node.textContent=!gateway_reachable?'模型网关未连通':model_configured===true?'网关已连通，模型已配置（尚未验证实际调用）':model_configured===false?'网关已连通，模型未配置':'网关已连通，模型配置状态未知';}
+  catch{node.textContent='本地服务暂不可用';}
+}
+$('settings-button').addEventListener('click',()=>{$('settings-dialog').showModal();void readModelStatus();});
+$('settings-model-test').addEventListener('click',async()=>{
+  const button=$('settings-model-test'),node=$('settings-model-status');button.disabled=true;node.textContent='正在测试模型…';
+  try{const result=await api('/api/model-test',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});node.textContent=result.ok?'模型实际调用成功':'模型测试失败，请检查配置与额度';}
+  catch{node.textContent='模型测试失败';}finally{button.disabled=false;}
+});
+$('settings-clear-chat').addEventListener('click',async()=>{
+  if(state.busy||chatSwitching){toast('请先结束或停止当前回复');return;}
+  if(!confirm('确定清空日常聊聊记录？仅来源于该会话的记忆与个人理解可能被一并删除。此操作不可撤销。'))return;
+  const button=$('settings-clear-chat');button.disabled=true;
+  try{await api('/api/local-data/daily-chat',{method:'DELETE'});drafts.delete('default');if(!workspaceScene){$('message').value='';resizeComposer();await loadHistory({scroll:true});}toast('日常聊聊记录已清空');}
+  catch(error){toast(error.message);}finally{button.disabled=false;}
+});
 $('settings-close').addEventListener('click',()=>$('settings-dialog').close());
 $('record-edit-close').addEventListener('click',()=>$('record-edit-dialog').close());
 for(const dialog of document.querySelectorAll('dialog.search-dialog')){
