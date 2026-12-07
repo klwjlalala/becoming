@@ -820,3 +820,9 @@ html,body,.app-shell{background:var(--ground)}
 :root.practice-immersive .porch{animation:none;transform:none}
 .breath-orb.hold.hold-expanded .flower-petals{transform:scale(1.08)}
 .breath-orb.hold:not(.hold-expanded) .flower-petals{transform:scale(.73)}
+
+.emotion-paper{max-width:760px;margin-inline:auto}
+.emotion-paper>p{color:var(--muted);font-size:14px;line-height:1.8}
+.emotion-paper #emotion-paper-form{gap:20px}
+.emotion-paper-actions{display:flex;align-items:center;flex-wrap:wrap;gap:16px}
+.practice-focus.immersive .emotion-paper-link{display:none}
