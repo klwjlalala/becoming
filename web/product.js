@@ -107,6 +107,7 @@ function closeChat(){
   setChat(false);stage.scrollTop=state.returnScroll||0;
 }
 function showSection(section){
+  if(state.practice?.immersive){state.practice.immersive=false;syncImmersion();}
   if(!Object.hasOwn(labels,section))section='future';
   if(new URLSearchParams(location.search).has('exploration')){location.href='/?section='+encodeURIComponent(section);return;}
   state.section=section;state.selectedGoal=null;state.selectedLearning=null;state.selfOpen=false;state.returnTo=null;
@@ -365,7 +366,7 @@ async function deleteGoalItem(id){
 
 function renderNow(){
   stage.innerHTML=`<div class="porch"><div class="porch-grid"><section class="porch-list"><h1>现在</h1><div id="learning-list" class="learning-list"><p class="empty-inline">读取中…</p></div><button class="new-link" data-action="new-learning" type="button">+ 新学习主题</button><form id="learning-create-form" class="quick-create" hidden><input id="learning-topic" name="topic" maxlength="160" required placeholder="学习主题" aria-label="学习主题"><button type="submit">创建</button><button type="button" data-action="cancel-create">取消</button></form></section>
-    <section class="porch-focus practice-focus"><div class="practice-modes" role="group" aria-label="练习方式"><button data-action="practice-mode" data-mode="breathing" aria-pressed="true" type="button">呼吸觉察</button><button data-action="practice-mode" data-mode="focus" aria-pressed="false" type="button">安静专注</button><button data-action="practice-mode" data-mode="reset" aria-pressed="false" type="button">2 分钟重启</button></div><div class="breath-orb" id="breath-orb"><span id="breath-phase">准备</span><div class="practice-clock" id="practice-clock">03:00</div></div><div class="practice-controls"><label for="practice-duration">时长</label><select id="practice-duration"><option value="60">1 分钟</option><option value="180" selected>3 分钟</option><option value="300">5 分钟</option><option value="600">10 分钟</option></select></div><div class="practice-audio-controls"><label><input type="checkbox" id="practice-sound" checked> 提示音</label><label id="practice-rhythm-option"><input type="checkbox" id="practice-rhythm"> 呼吸节律音</label></div><p id="practice-guide" class="practice-guide" hidden></p><div class="practice-actions"><button class="primary-button" id="practice-start" data-action="practice-start" type="button">开始练习</button><button class="secondary-button" id="practice-finish" data-action="practice-finish" type="button" hidden>结束</button><button class="text-button" id="practice-save" data-action="practice-save" type="button" hidden>记入过去</button><button class="text-button" id="practice-cancel" data-action="practice-cancel" type="button" hidden>不保存</button></div><div id="practice-hint" hidden></div></section></div>${quietInput()}</div>`;
+    <section class="porch-focus practice-focus" id="practice-space" aria-label="身心复位空间"><button class="text-button practice-minimize" data-action="practice-minimize" type="button" hidden>← 返回空间（继续计时）</button><div class="practice-modes" role="group" aria-label="练习方式"><button data-action="practice-mode" data-mode="breathing" aria-pressed="true" type="button">呼吸觉察</button><button data-action="practice-mode" data-mode="focus" aria-pressed="false" type="button">安静专注</button><button data-action="practice-mode" data-mode="reset" aria-pressed="false" type="button">2 分钟重启</button><button data-action="practice-mode" data-mode="grounding" aria-pressed="false" type="button">3 分钟情绪着陆</button></div><div class="breath-orb" id="breath-orb"><svg class="practice-flower" viewBox="0 0 240 240" aria-hidden="true"><g class="flower-petals"><ellipse cx="120" cy="80" rx="39" ry="71" transform="rotate(0 120 120)"/><ellipse cx="120" cy="80" rx="39" ry="71" transform="rotate(45 120 120)"/><ellipse cx="120" cy="80" rx="39" ry="71" transform="rotate(90 120 120)"/><ellipse cx="120" cy="80" rx="39" ry="71" transform="rotate(135 120 120)"/><ellipse cx="120" cy="80" rx="39" ry="71" transform="rotate(180 120 120)"/><ellipse cx="120" cy="80" rx="39" ry="71" transform="rotate(225 120 120)"/><ellipse cx="120" cy="80" rx="39" ry="71" transform="rotate(270 120 120)"/><ellipse cx="120" cy="80" rx="39" ry="71" transform="rotate(315 120 120)"/></g><circle class="flower-ring" cx="120" cy="120" r="104"/><circle class="practice-progress-track" cx="120" cy="120" r="105"/><circle id="practice-progress" class="practice-progress" cx="120" cy="120" r="105" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100" transform="rotate(-90 120 120)"/></svg><span id="breath-phase">准备</span><div class="practice-clock" id="practice-clock">03:00</div></div><div class="practice-controls"><label for="practice-duration">时长</label><select id="practice-duration"><option value="60">1 分钟</option><option value="180" selected>3 分钟</option><option value="300">5 分钟</option><option value="600">10 分钟</option></select></div><div class="practice-pattern-controls" id="practice-pattern-controls"><label for="practice-pattern">呼吸节奏</label><select id="practice-pattern"><option value="natural">自然 5-5</option><option value="box">盒式 4-4-4-4</option><option value="rest">4-7-8 放松</option></select><small>按舒适程度呼吸，不必强撑或屏息。</small></div><div class="practice-audio-controls"><label><input type="checkbox" id="practice-sound" checked> 提示音</label><label id="practice-rhythm-option"><input type="checkbox" id="practice-rhythm"> 呼吸节律音</label><label>音景 <select id="practice-ambience"><option value="silent">纯净静音</option><option value="rain">雨声</option><option value="sea">海风</option><option value="harmonic">轻泛音</option></select></label></div><p id="practice-guide" class="practice-guide" hidden></p><label id="practice-note-wrap" class="practice-note-wrap" hidden>此刻感受（可选）<textarea id="practice-note" rows="2" maxlength="1000" placeholder="留下此刻的感受，也可以直接离开。"></textarea></label><div class="practice-actions"><button class="primary-button" id="practice-start" data-action="practice-start" type="button">开始练习</button><button class="secondary-button" id="practice-finish" data-action="practice-finish" type="button" hidden>结束</button><button class="text-button" id="practice-save" data-action="practice-save" type="button" hidden>记入过去</button><button class="text-button" id="practice-cancel" data-action="practice-cancel" type="button" hidden>不保存 · 平静离开</button><button class="text-button" id="practice-reopen" data-action="practice-reopen" type="button" hidden>回到沉浸空间</button><button class="text-button" id="practice-next" data-action="practice-next" type="button" hidden>不记录，转入 15 分钟专注</button></div><div id="practice-hint" hidden></div></section></div>${quietInput()}</div>`;
   $('learning-create-form').addEventListener('submit',createLearning);bindPorch();loadLearning();syncPracticeUI();
 }
 async function createLearning(event){
@@ -419,9 +420,70 @@ async function continueLearning(id){
 const practiceModes={
   breathing:{title:'呼吸觉察',kind:'breathing',durations:[60,180,300,600],defaultDuration:180},
   focus:{title:'安静专注',kind:'mindfulness',durations:[900,1500,2700],defaultDuration:1500},
-  reset:{title:'2 分钟重启',kind:'mindfulness',durations:[120],defaultDuration:120}
+  reset:{title:'2 分钟重启',kind:'mindfulness',durations:[120],defaultDuration:120},
+  grounding:{title:'3 分钟情绪着陆',kind:'mindfulness',durations:[180],defaultDuration:180}
 };
-let practiceAudio=null,practiceVolume=null;
+const breathingPatterns={
+  natural:[['吸气',5],['呼气',5]],
+  box:[['吸气',4],['停顿',4],['呼气',4],['停顿',4]],
+  rest:[['吸气',4],['停顿',7],['呼气',8]]
+};
+const groundingSteps=['感受脚掌与地面的接触，自然呼吸。','看看周围，找到 5 样能看见的东西。','感受 4 种可以触及的质地。','留意 3 种听得见的声音。','留意 2 种气味；没有也没关系。','觉察 1 种味道或口腔里的感觉，回到此刻。'];
+let practiceAudio=null,practiceVolume=null,ambienceNodes=[];
+const practicePattern=()=>Object.hasOwn(breathingPatterns,localStorage.getItem('becoming-practice-pattern'))?localStorage.getItem('becoming-practice-pattern'):'natural';
+const practiceAmbience=()=>['rain','sea','harmonic'].includes(localStorage.getItem('becoming-practice-ambience'))?localStorage.getItem('becoming-practice-ambience'):'silent';
+function breathPhase(pattern,elapsed){
+  const phases=breathingPatterns[pattern]||breathingPatterns.natural,total=phases.reduce((n,x)=>n+x[1],0),cycle=Math.floor(elapsed/total);
+  let offset=elapsed%total;
+  for(let i=0;i<phases.length;i++){const [label,length]=phases[i];if(offset<length)return {label,length,index:cycle*phases.length+i};offset-=length;}
+  return {label:'自然呼吸',length:5,index:0};
+}
+function stopAmbience(){
+  for(const node of ambienceNodes){try{node.stop?.();}catch{}try{node.disconnect();}catch{}}
+  ambienceNodes=[];
+}
+function startAmbience(){
+  stopAmbience();
+  const mode=practiceAmbience();
+  if(mode==='silent'||!soundEnabled()||!state.practice?.running||practiceAudio?.state!=='running'||!practiceVolume)return;
+  try{
+    const ctx=practiceAudio,volume=ctx.createGain();volume.gain.value=mode==='rain'?.024:mode==='sea'?.032:.009;volume.connect(practiceVolume);ambienceNodes.push(volume);
+    if(mode==='harmonic'){
+      for(const hz of [174,261,348]){const tone=ctx.createOscillator(),gain=ctx.createGain();tone.type='sine';tone.frequency.value=hz;gain.gain.value=.25;tone.connect(gain);gain.connect(volume);tone.start();ambienceNodes.push(tone,gain);}
+    }else{
+      const buffer=ctx.createBuffer(1,ctx.sampleRate*8,ctx.sampleRate),samples=buffer.getChannelData(0);
+      let previous=0;
+      for(let i=0;i<samples.length;i++){
+        const white=Math.random()*2-1;previous=(previous+.08*white)/1.08;
+        const envelope=mode==='sea'?.35+.65*(1+Math.cos(2*Math.PI*i/samples.length))/2:1;
+        samples[i]=(mode==='sea'?previous*3:white*.45+previous)*envelope;
+      }
+      // Crossfade the loop edges to avoid a hard click.
+      const edge=Math.min(1024,samples.length/2);
+      for(let i=0;i<edge;i++){const mix=i/edge;const value=samples[i]*mix+samples[samples.length-edge+i]*(1-mix);samples[i]=value;}
+      const source=ctx.createBufferSource(),filter=ctx.createBiquadFilter();source.buffer=buffer;source.loop=true;filter.type='lowpass';filter.frequency.value=mode==='rain'?2600:420;source.connect(filter);filter.connect(volume);source.start();ambienceNodes.push(source,filter);
+    }
+  }catch{stopAmbience();}
+}
+function syncImmersion(){
+  const panel=$('practice-space'),p=state.practice,active=!!(panel&&p?.immersive);
+  document.documentElement.classList.toggle('practice-immersive',active);
+  if(panel){
+    panel.classList.toggle('immersive',active);panel.setAttribute('aria-label',active?'沉浸练习空间':'身心复位空间');
+    if(active){panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');}else{panel.removeAttribute('role');panel.removeAttribute('aria-modal');}
+    panel.querySelector('.practice-minimize').hidden=!active||!p?.running;
+  }
+  // Inert outside the focused space so Tab cannot enter hidden navigation.
+  document.querySelector('.app-header').inert=active;
+  for(const element of [stage.querySelector('.porch-list'),$('quiet-form')])if(element)element.inert=active;
+  if($('practice-reopen'))$('practice-reopen').hidden=!p||active;
+}
+function setImmersion(active){
+  if(!state.practice)return;
+  state.practice.immersive=active;syncImmersion();
+  if(active)($('practice-finish').hidden?$('practice-cancel'):$('practice-finish')).focus({preventScroll:true});
+  else $('practice-reopen')?.focus({preventScroll:true});
+}
 const soundEnabled=()=>localStorage.getItem('becoming-practice-sound')!=='off';
 const rhythmEnabled=()=>localStorage.getItem('becoming-practice-rhythm')==='on';
 function enablePracticeAudio(){
@@ -456,8 +518,13 @@ function syncPracticeAudioUI(){
   if(!$('practice-sound'))return;
   $('practice-sound').checked=soundEnabled();$('practice-rhythm').checked=rhythmEnabled();
   $('practice-rhythm').disabled=!soundEnabled();$('practice-rhythm-option').hidden=(state.practice?.mode||state.practiceMode||'breathing')!=='breathing';
-  const guide=$('practice-guide');guide.hidden=(state.practice?.mode||state.practiceMode)!=='reset';
-  guide.textContent=guide.hidden?'':'放松肩膀，自然呼吸，让注意力回到此刻。';
+  const mode=state.practice?.mode||state.practiceMode||'breathing';
+  $('practice-pattern-controls').hidden=mode!=='breathing';
+  $('practice-pattern').value=state.practice?.pattern||practicePattern();$('practice-pattern').disabled=!!state.practice;
+  $('practice-ambience').value=practiceAmbience();$('practice-ambience').disabled=!soundEnabled();
+  const guide=$('practice-guide');guide.hidden=!['reset','grounding'].includes(mode);
+  guide.textContent=mode==='grounding'?groundingSteps[0]:mode==='reset'?'放松肩膀，自然呼吸，让注意力回到此刻。':'';
+  $('practice-space').dataset.mode=mode;
 }
 function practiceMode(mode){
   if(state.practice)return;
@@ -473,40 +540,43 @@ function startPractice(){
   if(state.practice)return;
   const duration=Number($('practice-duration').value);
   if(!Number.isSafeInteger(duration)||duration<1)return;
-  const p={duration,mode:state.practiceMode||'breathing',startedAt:Date.now(),running:true,lastPhase:0,interval:setInterval(updatePractice,250)};
+  const p={duration,mode:state.practiceMode||'breathing',pattern:practicePattern(),startedAt:Date.now(),running:true,immersive:true,lastPhase:0,note:'',interval:setInterval(updatePractice,250)};
   state.practice=p;
-  void enablePracticeAudio().then(ready=>{if(ready&&state.practice===p&&p.running)practiceTone('start');});
-  syncPracticeUI();updatePractice();
+  void enablePracticeAudio().then(ready=>{if(ready&&state.practice===p&&p.running){practiceTone('start');startAmbience();}});
+  syncPracticeUI();updatePractice();setImmersion(true);
 }
 function updatePractice(){
   const p=state.practice;if(!p?.running)return;
   const elapsed=Math.min(p.duration,Math.max(0,Math.floor((Date.now()-p.startedAt)/1000))),remaining=p.duration-elapsed;
   if(remaining===0){endPractice(true);return;}
-  const phaseIndex=Math.floor(elapsed/5);
-  if(p.mode==='breathing'&&phaseIndex!==p.lastPhase){p.lastPhase=phaseIndex;if(rhythmEnabled())practiceTone(phaseIndex%2===0?'inhale':'exhale');}
+  const phase=breathPhase(p.pattern,elapsed);
+  if(p.mode==='breathing'&&phase.index!==p.lastPhase){p.lastPhase=phase.index;if(rhythmEnabled()&&phase.label!=='停顿')practiceTone(phase.label==='吸气'?'inhale':'exhale');}
   if($('breath-orb')){
-    const phase=p.mode==='focus'?'专注中':p.mode==='reset'?'自然呼吸':elapsed%10<5?'吸气':'呼气';
-    $('breath-orb').classList.toggle('inhale',phase==='吸气');$('breath-orb').classList.toggle('exhale',phase==='呼气');
-    $('breath-phase').textContent=phase;$('practice-clock').textContent=clock(remaining);
+    const label=p.mode==='focus'?'专注中':p.mode==='breathing'?phase.label:'自然呼吸';
+    const orb=$('breath-orb');orb.style.setProperty('--phase-length',phase.length+'s');
+    orb.classList.toggle('inhale',label==='吸气');orb.classList.toggle('exhale',label==='呼气');orb.classList.toggle('hold',label==='停顿');
+    $('breath-phase').textContent=label;$('practice-clock').textContent=clock(remaining);
+    $('practice-progress').setAttribute('stroke-dashoffset',String(100*(1-elapsed/p.duration)));
+    if(p.mode==='grounding')$('practice-guide').textContent=groundingSteps[Math.min(5,Math.floor(elapsed/30))];
   }
 }
 function endPractice(natural=false){
   const p=state.practice;if(!p?.running)return;
   p.running=false;clearInterval(p.interval);p.completed=Math.min(p.duration,Math.max(0,Math.floor((Date.now()-p.startedAt)/1000)));
-  if(natural)practiceTone('end');syncPracticeUI();
+  stopAmbience();if(natural)practiceTone('end');syncPracticeUI();if(p.immersive&&$('practice-cancel'))$('practice-cancel').focus({preventScroll:true});
 }
 async function finishPractice(save){
   const p=state.practice;if(!p||p.saving)return;
   if(p.running)endPractice();
   if(save&&p.completed>0){
     p.saving=true;if($('practice-save'))$('practice-save').disabled=true;
-    try{await api('/api/practice',{method:'POST',body:json({kind:practiceModes[p.mode].kind,title:practiceModes[p.mode].title,duration_seconds:p.duration,completed_seconds:p.completed})});toast('练习已记录');}
+    try{await api('/api/practice',{method:'POST',body:json({kind:practiceModes[p.mode].kind,title:practiceModes[p.mode].title,duration_seconds:p.duration,completed_seconds:p.completed,note:p.note||''})});toast('练习已记录');}
     catch(error){p.saving=false;if($('practice-save'))$('practice-save').disabled=false;toast(error.message);return;}
   }
-  state.practice=null;syncPracticeUI();
+  state.practice=null;stopAmbience();syncPracticeUI();$('practice-start')?.focus({preventScroll:true});
 }
 function syncPracticeUI(){
-  const p=state.practice;if(!$('practice-duration'))return;
+  const p=state.practice;if(!$('practice-duration')){syncImmersion();return;}
   if(!p){practiceMode(state.practiceMode||'breathing');}
   else{
     const durations=practiceModes[p.mode].durations;
@@ -517,7 +587,10 @@ function syncPracticeUI(){
   const hint=$('practice-hint');hint.hidden=!(p&&!p.running&&!p.completed);hint.textContent=hint.hidden?'':'练习时长不足 1 秒，未生成记录';
   $('practice-duration').disabled=!!p;stage.querySelectorAll('[data-mode]').forEach(b=>b.disabled=!!p);
   $('practice-start').hidden=!!p;$('practice-finish').hidden=!p?.running;$('practice-save').hidden=!p||p.running||!p.completed;$('practice-cancel').hidden=!p||p.running;
-  if(!p||!p.running){$('breath-orb').classList.remove('inhale','exhale');$('breath-phase').textContent=p?'练习结束':'准备';$('practice-clock').textContent=clock(p?p.duration-p.completed:Number($('practice-duration').value));}
+  $('practice-note-wrap').hidden=!p||p.running||!p.completed;$('practice-note').value=p?.note||'';
+  $('practice-next').hidden=!p||p.running||p.mode!=='reset'||!p.completed;
+  syncImmersion();
+  if(!p||!p.running){$('breath-orb').classList.remove('inhale','exhale','hold');$('practice-progress').setAttribute('stroke-dashoffset',String(p?100*(1-p.completed/p.duration):100));$('breath-phase').textContent=p?'练习结束':'准备';$('practice-clock').textContent=clock(p?p.duration-p.completed:Number($('practice-duration').value));}
   else updatePractice();
 }
 
@@ -527,7 +600,7 @@ function renderTimeline(filter=state.pastFilter||'全部'){
   const data=state.past||{},moments=[];
   for(const item of data.fragments||[])moments.push({at:item.created_at,kind:item.record_kind==='review'?'回顾':item.record_kind==='goal_closure'?'目标':'片段',title:item.title||(item.source_role==='assistant'?'来自回应':item.source_role==='user'?'我的表达':'随手一念'),text:item.text,id:item.id,fragment:true,review:item.record_kind==='review'});
   for(const item of data.learning_records||[])moments.push({at:item.updated_at||item.created_at,kind:'学习',title:item.topic,text:[item.intention,item.notes].filter(Boolean).join(' · '),action:'history-learning',id:item.id});
-  for(const item of data.practice_records||[])moments.push({at:item.completed_at||item.created_at,kind:'修炼',title:item.title,text:durationText(item.completed_seconds)});
+  for(const item of data.practice_records||[])moments.push({at:item.completed_at||item.created_at,kind:'修炼',title:item.title,text:[durationText(item.completed_seconds),item.note].filter(Boolean).join('\n')});
   for(const goal of data.goals||[]){
     moments.push({at:goal.created_at,kind:'目标',title:goal.text,text:'新建目标',action:'history-goal',id:goal.id,system:true});
     for(const item of goal.entries||[])moments.push({at:item.updated_at||item.created_at,kind:'目标',title:goal.text,text:item.text,action:'history-goal',id:goal.id});
@@ -622,18 +695,25 @@ stage.addEventListener('click',event=>{
   else if(action==='practice-start')startPractice();
   else if(action==='practice-mode')practiceMode(button.dataset.mode);
   else if(action==='practice-finish')endPractice();
+  else if(action==='practice-minimize')setImmersion(false);
+  else if(action==='practice-reopen')setImmersion(true);
+  else if(action==='practice-next'){void finishPractice(false).then(()=>{if(state.practice||!$('practice-duration'))return;practiceMode('focus');$('practice-duration').value='900';startPractice();});}
   else if(action==='practice-save')void finishPractice(true);
   else if(action==='practice-cancel')void finishPractice(false);
 });
+stage.addEventListener('input',event=>{if(event.target.id==='practice-note'&&state.practice)state.practice.note=event.target.value;});
+stage.addEventListener('keydown',event=>{if(event.key==='Escape'&&state.practice?.immersive){event.preventDefault();setImmersion(false);}});
 stage.addEventListener('change',event=>{
   const target=event.target;
   if(target.id==='goal-status'&&state.selectedGoal)updateGoalItem(state.selectedGoal.id,{status:target.value});
   else if(target.matches('[data-action="toggle-action"]'))updateGoalItem(Number(target.dataset.id),{status:target.checked?'done':'pending'});
   else if(target.id==='practice-sound'){
     localStorage.setItem('becoming-practice-sound',target.checked?'on':'off');
-    if(target.checked)void enablePracticeAudio();else if(practiceAudio&&practiceVolume)practiceVolume.gain.setValueAtTime(0,practiceAudio.currentTime);
+    if(target.checked)void enablePracticeAudio().then(ready=>{if(ready)startAmbience();});else{stopAmbience();if(practiceAudio&&practiceVolume)practiceVolume.gain.setValueAtTime(0,practiceAudio.currentTime);}
     syncPracticeAudioUI();
-  }else if(target.id==='practice-rhythm'){localStorage.setItem('becoming-practice-rhythm',target.checked?'on':'off');}
+  }else if(target.id==='practice-pattern'){localStorage.setItem('becoming-practice-pattern',target.value);}
+  else if(target.id==='practice-ambience'){localStorage.setItem('becoming-practice-ambience',target.value);if(state.practice?.running)void enablePracticeAudio().then(ready=>{if(ready)startAmbience();});}
+  else if(target.id==='practice-rhythm'){localStorage.setItem('becoming-practice-rhythm',target.checked?'on':'off');}
   else if(target.id==='practice-duration'&&!state.practice?.running)$('practice-clock').textContent=clock(Number(target.value));
 });
 
