@@ -106,6 +106,11 @@ function renderMarkdown(text){
   }
   return root;
 }
+// Reuse the same safe DOM-based Markdown renderer in the workbenches.
+window.addEventListener('becoming:render-markdown',event=>{
+  const {target,text}=event.detail||{};
+  if(target instanceof HTMLElement)target.replaceChildren(renderMarkdown(text));
+});
 function svgNode(name,attributes={}){
   const node=document.createElementNS('http://www.w3.org/2000/svg',name);
   for(const [key,value] of Object.entries(attributes))node.setAttribute(key,String(value));
@@ -246,18 +251,18 @@ function renderAssistantContent(container,text,blocks=[]){
   const clean=withoutImageLinks(rest,blocks);if(clean)container.append(renderMarkdown(clean));
   renderContentBlocks(container,trailing);
 }
-function openFragmentEditor({text='',source_role='note',source_turn_id=null,id=null}={}){
+function openFragmentEditor({text='',source_role='note',source_turn_id=null,id=null,record_kind='fragment'}={}){
   const dialog=$('fragment-dialog'),form=$('fragment-form'),input=$('fragment-text'),button=form.querySelector('[type=submit]');
   if(dialog.open||button.disabled)return;
-  $('fragment-heading').textContent=id?'编辑片段':source_role==='note'?'随手一念':'留存为片段';
-  $('fragment-source').textContent=source_role==='assistant'?'源自一次回应 · 可整理后留存':source_role==='user'?'源自你的表达 · 可整理后留存':'只记录此刻的想法，不发起对话';
+  $('fragment-heading').textContent=id?(record_kind==='review'?'编辑回顾':record_kind==='goal_closure'?'编辑结语':'编辑片段'):record_kind==='review'?'留存这次回顾':source_role==='note'?'随手一念':'留存为片段';
+  $('fragment-source').textContent=record_kind==='review'?'来自历史回看 · 整理为一份阶段小结':record_kind==='goal_closure'?'来自目标收尾时的个人结语':source_role==='assistant'?'源自一次回应 · 可整理后留存':source_role==='user'?'源自你的表达 · 可整理后留存':'只记录此刻的想法，不发起对话';
   input.value=text;dialog.showModal();input.focus({preventScroll:true});
   form.onsubmit=async event=>{
     event.preventDefault();const content=input.value.trim();
     if(!content||content.length>4000){toast('请输入 1–4000 字的片段');return;}
     button.disabled=true;
     try{
-      await api('/api/fragments'+(id?'/'+encodeURIComponent(id):''),{method:id?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(id?{text:content}:{text:content,source_role,source_turn_id})});
+      await api('/api/fragments'+(id?'/'+encodeURIComponent(id):''),{method:id?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(id?{text:content}:{text:content,source_role,source_turn_id,record_kind})});
       dialog.close();toast('已记入过去');window.dispatchEvent(new Event('becoming:fragments-changed'));
     }catch(error){toast(error.message);}finally{button.disabled=false;}
   };
@@ -290,6 +295,9 @@ function createMessage(role,text,turnId=null,createdAt=null,contentBlocks=[]){
       const selection=window.getSelection(),selected=selection?.anchorNode&&bubble.contains(selection.anchorNode)&&bubble.contains(selection.focusNode)?selection.toString().trim():'';
       openFragmentEditor({text:selected||text,source_role:role,source_turn_id:turnId});
     }));
+  }
+  if(role==='assistant'&&turnId&&text&&workspaceScene?.startsWith('review:')){
+    actions.append(makeButton('留存这次回顾','message-action',()=>openFragmentEditor({text,source_role:'assistant',source_turn_id:turnId,record_kind:'review'})));
   }
   if(role==='assistant'&&turnId&&text&&(workspaceScene?.startsWith('goal:')||workspaceScene?.startsWith('learning:'))){
     const type=workspaceScene.startsWith('goal:')?'action':'notes';
