@@ -746,3 +746,72 @@ html,body,.app-shell{background:var(--ground)}
 .learning-preview{min-height:180px;padding:16px 0}
 .learning-preview pre,.review-preview pre{overflow:auto}
 .learning-preview table,.review-preview table{display:block;max-width:100%;overflow:auto}
+
+/* #30 Stage 1: life compass, immersion and restrained motion */
+.life-compass{width:100%;max-width:470px;min-width:0;text-align:center}
+.life-compass h2{font-size:20px;font-weight:500;margin:0 0 4px}
+#compass-chart svg{width:100%;max-width:400px;overflow:visible;display:block;margin:auto}
+.compass-grid,.compass-axis{stroke:color-mix(in srgb,var(--accent) 26%,var(--line));stroke-width:.85;fill:none}
+.compass-grid:last-of-type{stroke-dasharray:3 5}
+.compass-current{fill:color-mix(in srgb,var(--accent) 19%,transparent);stroke:var(--accent);stroke-width:1.5}
+.compass-aspiration{fill:none;stroke:var(--accent-strong);stroke-width:1.4;stroke-dasharray:5 5}
+.compass-dot{fill:var(--accent);stroke:var(--surface);stroke-width:1}
+.compass-dot.compass-aspiration{fill:var(--surface);stroke:var(--accent-strong);stroke-dasharray:none}
+.compass-vertex{cursor:pointer;outline:none}
+.compass-vertex circle{fill:var(--surface);stroke:var(--accent);stroke-width:1.2;transition:fill .25s,stroke-width .25s}
+.compass-vertex text{font-size:11px;fill:var(--muted);transition:fill .25s}
+.compass-vertex.selected circle,.compass-vertex:focus circle,.compass-vertex.goal-highlight circle{fill:var(--accent);stroke-width:3;filter:drop-shadow(0 0 5px var(--accent))}
+.compass-vertex.goal-highlight text,.compass-vertex:focus text{fill:var(--accent-strong)}
+.compass-legend{display:flex;justify-content:center;gap:18px;font-size:12px;color:var(--muted);margin:4px 0 10px;flex-wrap:wrap}
+.compass-legend span:before{content:"";display:inline-block;width:19px;margin-right:5px;border-top:2px solid var(--accent);vertical-align:middle}
+.compass-legend span+span:before{border-top:2px dashed var(--accent-strong)}
+#compass-editor{text-align:left;padding:12px 0}
+.compass-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.compass-tabs button{font:inherit;font-size:12px;border:1px solid var(--line);border-radius:18px;padding:5px 9px;background:transparent;color:var(--muted);cursor:pointer}
+.compass-tabs button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent-strong)}
+.compass-inputs{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#compass-form small{color:var(--muted);font-size:11px}
+.goal-dimension-tag:empty{display:none}
+.goal-dimension-tag{font-size:11px;color:var(--muted);font-weight:400}
+.goal-dimension-field{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0;color:var(--muted);font-size:12px}
+.goal-dimension-field select,.practice-pattern-controls select,.practice-audio-controls select{font:inherit;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:8px;padding:6px}
+.practice-focus .breath-orb{overflow:visible;isolation:isolate;transition:none;transform:none;box-shadow:none}
+.practice-focus .breath-orb:before,.practice-focus .breath-orb:after{display:none}
+.practice-flower{position:absolute;inset:-13%;width:126%;height:126%;z-index:-1;overflow:visible;pointer-events:none}
+.flower-petals{fill:color-mix(in srgb,var(--accent) 10%,transparent);stroke:color-mix(in srgb,var(--accent) 25%,transparent);stroke-width:.7;transform-origin:center;transform:scale(.88);transition:transform var(--phase-length,5s) ease-in-out}
+.breath-orb.inhale .flower-petals{transform:scale(1.08)}
+.breath-orb.exhale .flower-petals{transform:scale(.73)}
+.breath-orb.hold .flower-petals{transition:none}
+.flower-ring,.practice-progress-track,.practice-progress{fill:none;stroke:color-mix(in srgb,var(--accent) 23%,transparent);stroke-width:1}
+.practice-progress{stroke:var(--accent);stroke-width:2;stroke-linecap:round;transition:stroke-dashoffset 1s linear}
+.practice-focus[data-mode="focus"] .flower-petals{opacity:.08}
+.practice-focus[data-mode="focus"] .practice-progress{stroke-width:2.8}
+.practice-pattern-controls{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.practice-pattern-controls small{flex-basis:100%;font-size:11px}
+.practice-note-wrap{width:min(400px,100%);display:grid;gap:6px;color:var(--muted);font-size:12px;text-align:left}
+.practice-note-wrap textarea{font:inherit;padding:9px;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;resize:vertical}
+.practice-focus.immersive{position:fixed;inset:0;z-index:25;min-height:0;width:100%;height:100dvh;box-sizing:border-box;margin:0;padding:clamp(30px,5vh,60px) 22px;overflow:auto;border:0;background:radial-gradient(ellipse at 50% 28%,var(--sky),var(--ground) 75%);gap:clamp(10px,2vh,22px);justify-content:safe center;animation:practice-enter .6s ease both}
+.practice-focus.immersive .breath-orb{width:clamp(200px,28vmin,320px);height:clamp(200px,28vmin,320px);flex:none;margin:12px 0}
+.practice-focus.immersive .practice-clock{font-size:clamp(28px,5vmin,48px);font-weight:350}
+.practice-focus.immersive .practice-modes button:disabled:not([aria-pressed="true"]){display:none}
+.practice-focus.immersive .practice-modes button[aria-pressed="true"]{font-size:18px;border:0}
+.practice-focus.immersive .practice-minimize{position:absolute;top:12px;left:16px}
+.practice-focus.immersive .practice-guide{max-width:460px}
+:root.practice-immersive .app-header,:root.practice-immersive .quiet-input,:root.practice-immersive .porch-list{opacity:0;pointer-events:none}
+:root.practice-immersive .app-header,:root.practice-immersive .quiet-input,:root.practice-immersive .porch-list{transition:opacity .6s ease}
+@keyframes practice-enter{from{opacity:0;transform:scale(1.015)}to{opacity:1;transform:scale(1)}}
+:root{--nav-position:0}
+:root[data-space="now"]{--nav-position:1}
+:root[data-space="past"]{--nav-position:2}
+.app-header .primary-nav{position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0}
+.app-header .primary-nav:after{content:"";position:absolute;bottom:0;left:0;width:33.333%;height:2px;background:var(--accent);transform:translateX(calc(var(--nav-position)*100%)) scaleX(.56);transition:transform .32s ease;pointer-events:none}
+.app-header .nav-item.active{border-bottom-color:transparent}
+.app-header .nav-item{justify-content:center}
+.porch,.workbench{animation:space-enter .34s ease both}
+@keyframes space-enter{from{opacity:.35;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+.record-row.action-settled{transition:color .25s,border-color .25s}
+.action-check input:checked{animation:action-settle .34s ease}
+@keyframes action-settle{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--accent) 42%,transparent)}100%{box-shadow:0 0 0 12px transparent}}
+.toast{bottom:84px}
+@media(max-width:760px){.app-header .primary-nav{min-width:110px}.life-compass{max-width:380px}.practice-focus.immersive .practice-minimize{position:static;align-self:flex-start}.practice-focus.immersive{padding:15px 18px;justify-content:flex-start}.practice-focus.immersive .breath-orb{width:190px;height:190px}.practice-focus.immersive .practice-audio-controls{gap:10px}}
+@media(prefers-reduced-motion:reduce){.practice-focus.immersive,.porch,.workbench,.action-check input:checked{animation:none!important}.flower-petals,.practice-progress,.app-header .primary-nav:after{transition:none!important}}
