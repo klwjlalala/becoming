@@ -731,3 +731,18 @@ html,body,.app-shell{background:var(--ground)}
 .practice-audio-controls input{accent-color:var(--accent)}
 .practice-guide{margin:0;text-align:center}
 .message-actions{flex-wrap:wrap}
+
+/* #29 phase 2: keep the active attempts prominent without task scoring. */
+.record-row.action-next{border-left:2px solid var(--accent);padding-left:10px}
+.record-row.action-settled{color:var(--muted);border-left:2px solid transparent;padding-left:10px}
+.record-row.action-settled .action-check span{color:var(--muted)}
+.goal-conclusion{padding:20px 0;border-top:1px solid var(--line);margin-top:24px}
+.goal-conclusion h3{font-size:15px;font-weight:500;margin:0 0 12px}
+.conclusion-actions,.notes-heading,.notes-mode{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.notes-heading{justify-content:space-between}
+.notes-mode button{border:0;border-bottom:1px solid transparent;background:none;color:var(--muted);font:inherit;cursor:pointer;padding:5px 0}
+.notes-mode button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent-strong)}
+.learning-preview,.review-preview{min-width:0;overflow-wrap:anywhere;line-height:1.8}
+.learning-preview{min-height:180px;padding:16px 0}
+.learning-preview pre,.review-preview pre{overflow:auto}
+.learning-preview table,.review-preview table{display:block;max-width:100%;overflow:auto}
