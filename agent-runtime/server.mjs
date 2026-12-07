@@ -105,9 +105,15 @@ createServer(async(req,res)=>{
     try{await body(req);await gateway.complete([{role:'user',content:'Reply OK.'}],{signal:AbortSignal.timeout(15000)});return json(res,200,{ok:true});}
     catch{return json(res,200,{ok:false});}
   }
+  const compassPayload=()=>{
+    const data=store.lifeCompass();
+    // Growth and personal data live in separate SQLite files. Ignore links
+    // to deleted goals (including deletions performed by the agent).
+    return {...data,links:data.links.filter(link=>{try{growth.store.goal(link.goal_id);return true;}catch{return false;}})};
+  };
   if(req.method==='GET'&&p==='/api/local-data/export'){
     try{
-      const payload={format:'becoming-text-export-v1',exported_at:new Date().toISOString(),conversations:store.conversations().map(conversation=>({...conversation,turns:store.history(-1,conversation.id)})),goals:growth.store.db.prepare('SELECT * FROM growth_items ORDER BY id').all(),learning_records:store.db.prepare('SELECT * FROM learning_records ORDER BY created_at').all(),practice_records:store.db.prepare('SELECT * FROM practice_records ORDER BY created_at').all(),fragments:store.fragments(),memories:memory?.list()||[],understanding:understanding?.list().map(claim=>understanding.payload(claim))||[]};
+      const payload={format:'becoming-text-export-v1',exported_at:new Date().toISOString(),conversations:store.conversations().map(conversation=>({...conversation,turns:store.history(-1,conversation.id)})),goals:growth.store.db.prepare('SELECT * FROM growth_items ORDER BY id').all(),learning_records:store.db.prepare('SELECT * FROM learning_records ORDER BY created_at').all(),practice_records:store.db.prepare('SELECT * FROM practice_records ORDER BY created_at').all(),fragments:store.fragments(),life_compass:compassPayload(),memories:memory?.list()||[],understanding:understanding?.list().map(claim=>understanding.payload(claim))||[]};
       res.setHeader('Content-Disposition','attachment; filename="becoming-text-data.json"');return json(res,200,payload);
     }catch{return json(res,500,{error:'Unable to export local text data'});}
   }
@@ -118,6 +124,23 @@ createServer(async(req,res)=>{
     agent.tail=operation.catch(()=>{});
     try{await operation;return json(res,200,{deleted:true});}
     catch{return json(res,500,{error:'Unable to clear daily chat'});}
+  }
+  if(req.method==='GET'&&p==='/api/life-compass')return json(res,200,compassPayload());
+  if(req.method==='PUT'&&p==='/api/life-compass'){
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    try{store.updateLifeCompass(await body(req));return json(res,200,compassPayload());}
+    catch{return json(res,400,{error:'Invalid compass dimensions'});}
+  }
+  const goalDimensionMatch=p.match(/^\/api\/goals\/(\d+)\/dimension$/);
+  if(req.method==='PUT'&&goalDimensionMatch){
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    try{
+      const id=Number(goalDimensionMatch[1]),input=await body(req);
+      growth.store.goal(id);
+      if(!input||Object.keys(input).length!==1||!Object.hasOwn(input,'dimension_id'))throw Error('Invalid goal dimension');
+      store.setGoalDimension(id,input.dimension_id);
+      return json(res,200,compassPayload());
+    }catch{return json(res,400,{error:'Invalid goal or dimension'});}
   }
   if(req.method==='GET'&&p==='/api/goals'){
     try{return json(res,200,{goals:growth.store.read('list_goals',{offset:0}).items});}
