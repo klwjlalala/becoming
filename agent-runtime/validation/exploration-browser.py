@@ -393,6 +393,116 @@ def run_timeline_spacing_case(browser, base):
         ctx.close()
 
 
+def run_personal_fragments_case(browser, base):
+    ctx = browser.new_context(viewport={"width": 1280, "height": 875})
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    try:
+        before_calls = len(Gateway.requests)
+        page.goto(base + "/?section=past")
+        page.locator('[data-action="new-fragment"]').click()
+        expect(page.locator("#fragment-heading")).to_have_text("随手一念")
+        page.locator("#fragment-text").fill("今天的一点真实想法")
+        page.locator("#fragment-form button[type=submit]").click()
+        page.locator('[data-filter="片段"]').click()
+        expect(page.locator(".personal-fragment")).to_have_count(1)
+        expect(page.locator(".personal-fragment")).to_contain_text("今天的一点真实想法")
+        page.locator('[data-action="edit-fragment"]').click()
+        page.locator("#fragment-text").fill("整理后的随手一念")
+        page.locator("#fragment-form button[type=submit]").click()
+        expect(page.locator(".personal-fragment")).to_contain_text("整理后的随手一念")
+        page.locator("#global-chat-button").click()
+        expect(page.locator(".turn-group")).to_have_count(80)
+        user = page.locator(".turn-group .message-row.user").last
+        assistant = page.locator(".turn-group .message-row.assistant").last
+        user.get_by_role("button", name="留存为片段").click()
+        expect(page.locator("#fragment-source")).to_contain_text("你的表达")
+        page.locator("#fragment-text").fill("我主动留下的表达")
+        page.locator("#fragment-form button[type=submit]").click()
+        expect(page.locator("#fragment-dialog")).to_be_hidden()
+        assistant.get_by_role("button", name="留存为片段").click()
+        expect(page.locator("#fragment-source")).to_contain_text("回应")
+        page.locator("#fragment-close").click()
+        with urllib.request.urlopen(base + "/api/fragments") as response:
+            assert len(json.load(response)["records"]) == 2
+        assistant.get_by_role("button", name="留存为片段").click()
+        page.locator("#fragment-text").fill("从回应整理出的启发")
+        page.locator("#fragment-form button[type=submit]").click()
+        expect(page.locator("#fragment-dialog")).to_be_hidden()
+        page.locator("#chat-return").click()
+        expect(page.locator(".personal-fragment")).to_have_count(3)
+        expect(page.locator("#past-timeline")).to_contain_text("来自回应")
+        expect(page.locator("#past-timeline")).to_contain_text("我的表达")
+        assert len(Gateway.requests) == before_calls
+        page.reload()
+        page.locator('[data-filter="片段"]').click()
+        expect(page.locator(".personal-fragment")).to_have_count(3)
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.locator(".personal-fragment").filter(has_text="整理后的随手一念").locator('[data-action="delete-fragment"]').click()
+        expect(page.locator(".personal-fragment")).to_have_count(2)
+        assert not errors, errors
+        print("PASS: user-curated fragments, offline notes and timeline", flush=True)
+    finally:
+        ctx.close()
+
+
+def run_practice_audio_case(browser, base):
+    ctx = browser.new_context(viewport={"width": 1280, "height": 875})
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    # Instrument the actual Web Audio oscillator starts, not external audio
+    # requests or a mocked product implementation.
+    page.add_init_script("""() => {
+        window.practiceTones = [];
+        const create = AudioContext.prototype.createOscillator;
+        AudioContext.prototype.createOscillator = function() {
+            const osc = create.call(this), start = osc.start.bind(osc);
+            osc.start = (...args) => {
+                window.practiceTones.push(osc.frequency.value);
+                return start(...args);
+            };
+            return osc;
+        };
+    }""")
+    try:
+        page.goto(base + "/?section=now")
+        page.evaluate("() => { let now = Date.now(); Date.now = () => now; window.advanceTestClock = ms => { now += ms; }; }")
+        before_calls = len(Gateway.requests)
+        expect(page.locator("#practice-sound")).to_be_checked()
+        expect(page.locator("#practice-rhythm")).not_to_be_checked()
+        page.locator("#practice-rhythm").check()
+        page.locator("#practice-duration").select_option("60")
+        page.locator("#practice-start").click()
+        page.wait_for_function("() => window.practiceTones.length === 3")
+        page.locator('[data-nav="future"]').click()
+        page.evaluate("window.advanceTestClock(5000)")
+        page.wait_for_function("() => window.practiceTones.includes(330)")
+        page.evaluate("window.advanceTestClock(55000)")
+        page.wait_for_function("() => window.practiceTones.includes(392)")
+        page.locator('[data-nav="now"]').click()
+        expect(page.locator("#practice-save")).to_be_visible()
+        page.locator("#practice-cancel").click()
+        page.locator('[data-mode="reset"]').click()
+        expect(page.locator("#practice-duration")).to_have_value("120")
+        expect(page.locator("#practice-guide")).to_be_visible()
+        page.locator("#practice-sound").uncheck()
+        count = page.evaluate("window.practiceTones.length")
+        page.locator("#practice-start").click()
+        page.evaluate("window.advanceTestClock(120000)")
+        expect(page.locator("#practice-save")).to_be_visible()
+        assert page.evaluate("window.practiceTones.length") == count
+        page.locator("#practice-cancel").click()
+        page.reload()
+        expect(page.locator("#practice-sound")).not_to_be_checked()
+        assert len(Gateway.requests) == before_calls
+        assert not errors, errors
+        print("PASS: offline practice audio cues, mute and reset preset", flush=True)
+    finally:
+        ctx.close()
+
+
 def main():
     gateway = ThreadingHTTPServer(("127.0.0.1", 0), Gateway)
     thread = threading.Thread(target=gateway.serve_forever, daemon=True)
@@ -468,6 +578,8 @@ def main():
                         """, env["BECOMING_LOCAL_DB"]], cwd=ROOT, check=True)
                         run_long_history_case(browser, base)
                         run_timeline_spacing_case(browser, base)
+                        run_personal_fragments_case(browser, base)
+                        run_practice_audio_case(browser, base)
                     finally:
                         process.terminate()
                         process.wait(timeout=10)
