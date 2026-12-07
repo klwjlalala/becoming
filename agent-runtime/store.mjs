@@ -53,6 +53,16 @@ export class Store {
   conversations(){return this.db.prepare('SELECT * FROM conversations ORDER BY created_at,id').all();}
   createConversation(title='新会话'){if(typeof title!=='string'||!title.trim()||title.length>120)throw Error('Invalid title');const c={id:randomUUID(),title:title.trim(),created_at:new Date().toISOString()};this.db.prepare('INSERT INTO conversations VALUES(?,?,?)').run(c.id,c.title,c.created_at);return c;}
   createMeaningExploration(){return this.transaction(()=>{const c=this.createConversation('人生意义探索');this.db.prepare('INSERT INTO meaning_explorations VALUES(?)').run(c.id);return c;});}
+  ensureWorkspaceConversation(scene){
+    if(typeof scene!=='string'||!/^(?:goal:[1-9]\d{0,9}|learning:[0-9a-f-]{36}|review:[0-9a-f-]{36}|self:[a-z-]{1,40})$/.test(scene))throw Error('Invalid workspace scene');
+    const id='workspace:'+scene,title=scene.startsWith('goal:')?'目标讨论':scene.startsWith('learning:')?'学习探讨':scene.startsWith('review:')?'历史回看':'自我探索';
+    this.db.prepare('INSERT OR IGNORE INTO conversations VALUES(?,?,?)').run(id,title,new Date().toISOString());
+    return id;
+  }
+  workspaceConversation(scene){
+    const id='workspace:'+scene;
+    return this.db.prepare('SELECT id FROM conversations WHERE id=?').get(id)?.id??null;
+  }
   isMeaningExploration(id){return !!this.db.prepare('SELECT 1 FROM meaning_explorations WHERE conversation_id=?').get(id);}
   meaningExplorations(){return this.db.prepare('SELECT c.*, (SELECT COUNT(*) FROM turns t WHERE t.conversation_id=c.id) AS turn_count FROM meaning_explorations e JOIN conversations c ON c.id=e.conversation_id ORDER BY c.created_at DESC,c.id DESC').all();}
   requireConversation(id){if(typeof id!=='string'||!this.db.prepare('SELECT 1 FROM conversations WHERE id=?').get(id))throw Error('Unknown conversation');}
