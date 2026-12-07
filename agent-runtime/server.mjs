@@ -96,6 +96,29 @@ createServer(async(req,res)=>{
   if(req.method==='GET'&&p==='/api/status'){const instruction=store.getInstructions(conversationId);return json(res,200,{jobs:store.jobCounts(),memoryEnabled:!!memory,conversationId,sessionInstruction:instruction?{active:true,version:instruction.version,characters:Array.from(instruction.content).length}: {active:false}});}
 
   const validProductMutation=()=>req.headers.origin==='http://'+host&&(req.method==='DELETE'||req.headers['content-type']?.startsWith('application/json'));
+  if(req.method==='GET'&&p==='/api/model-status'){
+    try{const response=await fetch(gateway.url+'/health',{redirect:'error',signal:AbortSignal.timeout(3000)});const data=await response.json();return json(res,200,{gateway_reachable:response.ok&&data.ok===true,model_configured:typeof data.model_configured==='boolean'?data.model_configured:null});}
+    catch{return json(res,200,{gateway_reachable:false,model_configured:null});}
+  }
+  if(req.method==='POST'&&p==='/api/model-test'){
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    try{await body(req);await gateway.complete([{role:'user',content:'Reply OK.'}],{signal:AbortSignal.timeout(15000)});return json(res,200,{ok:true});}
+    catch{return json(res,200,{ok:false});}
+  }
+  if(req.method==='GET'&&p==='/api/local-data/export'){
+    try{
+      const payload={format:'becoming-text-export-v1',exported_at:new Date().toISOString(),conversations:store.conversations().map(conversation=>({...conversation,turns:store.history(-1,conversation.id)})),goals:growth.store.db.prepare('SELECT * FROM growth_items ORDER BY id').all(),learning_records:store.db.prepare('SELECT * FROM learning_records ORDER BY created_at').all(),practice_records:store.db.prepare('SELECT * FROM practice_records ORDER BY created_at').all(),memories:memory?.list()||[],understanding:understanding?.list().map(claim=>understanding.payload(claim))||[]};
+      res.setHeader('Content-Disposition','attachment; filename="becoming-text-data.json"');return json(res,200,payload);
+    }catch{return json(res,500,{error:'Unable to export local text data'});}
+  }
+  if(req.method==='DELETE'&&p==='/api/local-data/daily-chat'){
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    // Queue the deletion behind any currently running agent request.
+    const operation=agent.tail.then(()=>{growth.cancel('default');store.deleteConversation('default');});
+    agent.tail=operation.catch(()=>{});
+    try{await operation;return json(res,200,{deleted:true});}
+    catch{return json(res,500,{error:'Unable to clear daily chat'});}
+  }
   if(req.method==='GET'&&p==='/api/goals'){
     try{return json(res,200,{goals:growth.store.read('list_goals',{offset:0}).items});}
     catch{return json(res,500,{error:'Unable to load goals'});}
