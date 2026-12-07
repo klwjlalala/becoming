@@ -48,7 +48,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px soli
 .load-older{display:block;margin:0 auto 9px;border:0;background:transparent;color:var(--muted);font-size:11px;cursor:pointer}.load-older:hover{color:var(--accent)}
 .demo-notice{padding:9px 13px;border-radius:10px;background:var(--accent-pale);color:var(--muted);font-size:11px;display:flex;align-items:center;gap:9px}
 .demo-notice>span{color:var(--accent-strong);font-weight:700}.demo-notice button{margin-left:auto;border:0;background:transparent;color:var(--accent);font-size:11px;cursor:pointer}
-.history{width:min(100%,900px);min-height:0;flex:1;overflow:auto;padding:16px 4px 30px;scroll-behavior:smooth;overscroll-behavior:contain}
+.history{width:min(100%,900px);min-height:0;flex:1;overflow:auto;padding:16px 4px 30px;scroll-behavior:auto;overscroll-behavior:contain}
 .history::-webkit-scrollbar{width:7px}.history::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--muted) 22%,transparent);border-radius:10px}
 .welcome{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:30px 16px 45px}
 .welcome-orb{width:70px;height:70px;margin-bottom:23px;display:grid;place-items:center;border-radius:25px;background:linear-gradient(145deg,#e7def6,#d9d1ed);color:#7662a8;font-size:31px;box-shadow:0 12px 28px rgba(118,98,168,.12);transform:rotate(-5deg)}
@@ -709,3 +709,8 @@ html,body,.app-shell{background:var(--ground)}
 .goal-motivation textarea{border:0;border-bottom:1px solid var(--line);padding:8px 0;background:transparent;color:var(--ink);font:inherit;resize:vertical;line-height:1.8}
 .goal-motivation button{justify-self:start}
 .scene-empty{color:var(--muted);text-align:center;margin:50px 0;font-size:14px}
+
+/* #28 follow-up: separate the scrolling timeline from the fixed composer. */
+:root[data-space="past"] .porch-grid{padding-bottom:24px;scroll-padding-bottom:24px}
+:root[data-space="past"] .quiet-input{margin-top:24px}
+@media(max-width:760px){:root[data-space="past"] .quiet-input{margin-top:20px}}
