@@ -145,10 +145,32 @@ function renderFuture(){
   $('goal-create-form').addEventListener('submit',createGoal);bindPorch();loadGoals();
 }
 function renderSelf(){
-  state.selfOpen=true;state.selectedGoal=null;
-  stage.innerHTML=`<div class="product-page workbench"><button class="back-link" data-action="goal-back" type="button">← 返回未来</button><h1>认识自己</h1><div class="workbench-columns"><section><h2>探索视角</h2><button class="plain-row" data-action="meaning" type="button">人生意义探索 <small>深度引导 →</small></button><button class="plain-row" data-action="prompt" data-prompt="我想聊聊自己的性格特点和行为模式。" type="button">性格与行为模式 <small>自我观察 →</small></button><button class="plain-row" data-action="prompt" data-prompt="我想梳理自己的优势、兴趣和擅长的事情。" type="button">优势与兴趣 <small>自我观察 →</small></button><button class="plain-row" data-action="prompt" data-prompt="你觉得我最近的状态怎么样？" type="button">最近的自己 <small>回顾 →</small></button></section><section><h2>我对自己的理解</h2><p class="empty-inline">个人理解的查看与修订将在后续版本开放。</p></section></div></div>`;
+  state.selfOpen=true;state.selectedGoal=null;state.selectedLearning=null;
+  stage.innerHTML=`<div class="product-page workbench"><button class="back-link" data-action="goal-back" type="button">← 返回未来</button><h1>认识自己</h1><div class="workbench-columns"><section><h2>探索视角</h2><button class="plain-row" data-action="meaning" type="button">人生意义探索 <small>深度引导 →</small></button><button class="plain-row" data-action="prompt" data-prompt="我想聊聊自己的性格特点和行为模式。" type="button">性格与行为模式 <small>自我观察 →</small></button><button class="plain-row" data-action="prompt" data-prompt="我想梳理自己的优势、兴趣和擅长的事情。" type="button">优势与兴趣 <small>自我观察 →</small></button><button class="plain-row" data-action="prompt" data-prompt="你觉得我最近的状态怎么样？" type="button">最近的自己 <small>回顾 →</small></button></section><section><h2>我对自己的理解</h2><div id="self-claims" aria-live="polite"><p class="empty-inline">读取中…</p></div></section></div></div>`;
+  void loadSelfClaims();
 }
 
+async function loadSelfClaims(){
+  const list=$('self-claims');if(!list)return;
+  try{
+    const {enabled,claims=[]}=await api('/api/self-understanding');state.claims=claims;
+    if(!enabled){list.textContent='个人理解尚未启用';return;}
+    const basis={explicit_statement:'你的明确表达',self_interpretation:'你的自我理解',ai_inference:'推测 · 待确认',repeated_expression:'多次表达',reported_outcome:'你记录的经历'};
+    list.innerHTML=claims.length?claims.map(claim=>'<article class="self-claim"><p class="claim-basis">'+esc(claim.status==='disputed'?'存在不同线索':claim.user_validation==='confirmed'?'你已认同':basis[claim.basis]||'待确认')+'</p><p class="claim-content">'+esc(claim.content)+'</p>'+(claim.evidence||[]).map(e=>'<blockquote>'+esc(e.quote)+'<small>'+dateText(e.recorded_at)+'</small></blockquote>').join('')+'<div class="claim-actions">'+(claim.user_validation==='confirmed'?'':'<button class="text-button" data-action="claim-confirm" data-claim="'+esc(claim.claim_id)+'">认同</button>')+'<button class="text-button" data-action="claim-revise" data-claim="'+esc(claim.claim_id)+'">修订</button><button class="text-button" data-action="claim-reject" data-claim="'+esc(claim.claim_id)+'">不准确</button><button class="text-button danger-text" data-action="claim-delete" data-claim="'+esc(claim.claim_id)+'">删除</button></div></article>').join(''):'<p class="empty-inline">尚无已形成的个人理解。</p>';
+  }catch(error){list.textContent=error.message;}
+}
+async function reviewClaim(claim,action,content){
+  try{await api('/api/self-understanding/'+encodeURIComponent(claim.claim_id),{method:'PATCH',body:json({version:claim.version,action,...(content===undefined?{}:{content})})});await loadSelfClaims();return true;}
+  catch(error){toast(error.message);await loadSelfClaims();return false;}
+}
+function claimAction(button,action){
+  const claim=(state.claims||[]).find(item=>item.claim_id===button.dataset.claim);if(!claim)return;
+  if(action==='delete'&&!confirm('删除这条个人理解？原始对话仍保留，未来可能根据新的表达重新形成理解。'))return;
+  if(action!=='revise'){void reviewClaim(claim,action);return;}
+  const dialog=$('record-edit-dialog'),form=$('record-edit-form'),input=$('record-edit-text');
+  input.value=claim.content;input.maxLength=500;dialog.showModal();input.focus();
+  form.onsubmit=async event=>{event.preventDefault();const content=input.value.trim();if(!content)return;const submit=form.querySelector('[type=submit]');submit.disabled=true;try{if(await reviewClaim(claim,'revise',content))dialog.close();}finally{submit.disabled=false;}};
+}
 async function loadGoals(){
   const list=$('goal-list');if(!list)return;
   try{
@@ -200,7 +222,7 @@ async function deleteGoal(id){
 function editGoalItem(id){
   const goal=state.selectedGoal,item=goal?.id===id?goal:goal?.items.find(i=>i.id===id);if(!item)return;
   const dialog=$('record-edit-dialog'),form=$('record-edit-form'),input=$('record-edit-text');
-  input.value=item.text;dialog.showModal();input.focus();
+  input.maxLength=2000;input.value=item.text;dialog.showModal();input.focus();
   form.onsubmit=async event=>{event.preventDefault();const text=input.value.trim();if(!text)return;const submit=form.querySelector('[type=submit]');submit.disabled=true;try{await api('/api/goals/items/'+id,{method:'PATCH',body:json({text})});dialog.close();if(state.selectedGoal?.id===goal.id)await renderGoalDetail(goal.id);}catch(error){toast(error.message);}finally{submit.disabled=false;}};
 }
 async function deleteGoalItem(id){
@@ -351,6 +373,7 @@ stage.addEventListener('click',event=>{
   else if(action==='new-goal'||action==='new-learning'){const form=$(action==='new-goal'?'goal-create-form':'learning-create-form');form.hidden=false;button.hidden=true;form.querySelector('input').focus();}
   else if(action==='cancel-create')cancelCreate(button.closest('form'));
   else if(action==='self')renderSelf();
+  else if(action.startsWith('claim-'))claimAction(button,action.slice(6));
   else if(action==='open-learning')renderLearningDetail(button.dataset.id);
   else if(action==='learning-back'){const form=stage.querySelector('.learning-update-form');if(form)void saveLearning(form).then(record=>{if(record)backTo('now');});else backTo('now');}
   else if(action==='filter-past'){stage.querySelectorAll('[data-filter]').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));renderTimeline(button.dataset.filter);}
