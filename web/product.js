@@ -490,7 +490,10 @@ async function deleteFragment(id){
 async function analyzePast(event){
   event.preventDefault();
   try{
-    const data=state.past||await api('/api/past'),question=$('past-analysis-question').value.trim()||'回顾这些记录，我有哪些值得注意的变化、优势或尚未解决的问题？';
+    const question=$('past-analysis-question').value.trim()||'回顾这些记录，我有哪些值得注意的变化、优势或尚未解决的问题？';
+    // Read the current database snapshot, not the porch cache from a prior visit.
+    const data=await api('/api/past');if(!$('past-analysis-question'))return;
+    state.past=data;
     const history={
       fragments:(data.fragments||[]).slice(0,8).map(({text,source_role,created_at,record_kind,title})=>({text:(text||'').slice(0,400),source_role,created_at,record_kind,title:(title||'').slice(0,180)})),
       learning_records:(data.learning_records||[]).slice(0,6).map(({topic,intention,notes,status,created_at})=>({topic,intention:(intention||'').slice(0,180),notes:(notes||'').slice(0,240),status,created_at})),
@@ -530,7 +533,7 @@ stage.addEventListener('click',event=>{
   else if(action==='goal-back')backTo('future');
   else if(action==='edit-item')editGoalItem(id);
   else if(action==='learning-delete')void deleteLearning();
-  else if(action==='goal-ai'&&state.selectedGoal)openChat('我想和你聊聊这个目标：'+state.selectedGoal.text,true,{instruction:'请结合你对用户的长期了解，先讨论目标背后的真实期待、现实约束和可行路径。不要默认生成严格任务清单，先交流，等用户需要时再规划。',data:{goal:state.selectedGoal.text,motivation:state.selectedGoal.motivation||'',status:state.selectedGoal.status,items:(state.selectedGoal.items||[]).map(({kind,text,status})=>({kind,text:String(text||'').slice(0,500),status})).slice(0,16)}},state.selectedGoal.text,'goal:'+state.selectedGoal.id);
+  else if(action==='goal-ai'&&state.selectedGoal)openChat('我想和你聊聊这个目标：'+state.selectedGoal.text,true,{instruction:'请结合与当前问题相关的长期了解，先讨论目标背后的真实期待、现实约束和可行路径。如果用户在探索反复出现的困惑，且不同情境有相互印证的依据，可以提出一两个有限的模式假设，交由用户判断；证据不足则不推断。不要默认生成严格任务清单，先交流，等用户需要时再规划。',data:{goal:state.selectedGoal.text,motivation:state.selectedGoal.motivation||'',status:state.selectedGoal.status,items:(state.selectedGoal.items||[]).map(({kind,text,status})=>({kind,text:String(text||'').slice(0,500),status})).slice(0,16)}},state.selectedGoal.text,'goal:'+state.selectedGoal.id);
   else if(action==='goal-delete'&&state.selectedGoal)deleteGoal(state.selectedGoal.id);
   else if(action==='delete-item')deleteGoalItem(id);
   else if(action==='prompt')openChat(button.dataset.prompt,true,null,'认识自己','self:'+(button.dataset.prompt.includes('性格')?'patterns':button.dataset.prompt.includes('优势')?'strengths':'recent'));
