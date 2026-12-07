@@ -168,7 +168,7 @@ function claimAction(button,action){
   if(action==='delete'&&!confirm('删除这条个人理解？原始对话仍保留，未来可能根据新的表达重新形成理解。'))return;
   if(action!=='revise'){void reviewClaim(claim,action);return;}
   const dialog=$('record-edit-dialog'),form=$('record-edit-form'),input=$('record-edit-text');
-  input.value=claim.content;input.maxLength=500;dialog.showModal();input.focus();
+  input.value=claim.content;input.maxLength=500;dialog.querySelector('h2').textContent='修订个人理解';dialog.showModal();input.focus();
   form.onsubmit=async event=>{event.preventDefault();const content=input.value.trim();if(!content)return;const submit=form.querySelector('[type=submit]');submit.disabled=true;try{if(await reviewClaim(claim,'revise',content))dialog.close();}finally{submit.disabled=false;}};
 }
 async function loadGoals(){
@@ -189,6 +189,7 @@ async function createGoal(event){
 async function renderGoalDetail(id){
   try{
     const data=await api('/api/goals/'+id),goal=data.goal,items=data.items||[];
+    const draft=state.selectedGoal?.id===id?{action:$('goal-action-form')?.elements.text.value,reflection:$('goal-reflection-form')?.elements.text.value,motivation:$('goal-motivation')?.value}:null;
     if(state.section!=='future'&&state.section!=='past')return;
     state.selectedGoal={...goal,items};state.selectedLearning=null;state.selfOpen=false;
     const actions=items.filter(item=>item.kind==='action'),reflections=items.filter(item=>item.kind==='reflection');
@@ -200,6 +201,7 @@ async function renderGoalDetail(id){
         <section class="product-card"><div class="section-heading compact-heading"><h3>过程记录</h3></div><form id="goal-reflection-form" class="stack-form"><textarea name="text" rows="3" maxlength="2000" required placeholder="记录一次尝试、发现或新的想法（可选）"></textarea><button class="secondary-button" type="submit">保存一条记录</button></form><div class="record-list">${reflections.length?reflections.map(item=>`<article class="reflection-row"><p>${esc(item.text)}</p><small>${dateText(item.created_at)}</small><button class="text-button" data-action="edit-item" data-id="${item.id}" type="button">编辑</button><button class="text-button danger-text" data-action="delete-item" data-id="${item.id}" type="button">删除</button></article>`).join(''):'<div class="empty-inline">还没有过程记录。</div>'}</div></section></div>
         <div class="workbench-footer"><button class="text-button danger-text" data-action="goal-delete" type="button">删除目标</button></div>
       </div>`;
+    if(draft){if(draft.action!==undefined)$('goal-action-form').elements.text.value=draft.action;if(draft.reflection!==undefined)$('goal-reflection-form').elements.text.value=draft.reflection;if(draft.motivation!==undefined)$('goal-motivation').value=draft.motivation;}
     $('goal-motivation-form').addEventListener('submit',event=>{event.preventDefault();void updateGoalItem(goal.id,{motivation:$('goal-motivation').value});});
     $('goal-action-form').addEventListener('submit',event=>addGoalChild(event,state.selectedGoal.id,'actions'));
     $('goal-reflection-form').addEventListener('submit',event=>addGoalChild(event,state.selectedGoal.id,'reflections'));
@@ -212,7 +214,7 @@ async function updateGoalItem(id,patch){
 async function addGoalChild(event,id,kind){
   event.preventDefault();const form=event.currentTarget,text=form.querySelector('[name="text"]').value.trim();if(!text)return;
   const button=form.querySelector('button[type="submit"]');button.disabled=true;
-  try{await api('/api/goals/'+id+'/'+kind,{method:'POST',body:json({text})});await renderGoalDetail(id);toast('已保存');}
+  try{await api('/api/goals/'+id+'/'+kind,{method:'POST',body:json({text})});form.reset();await renderGoalDetail(id);toast('已保存');}
   catch(error){toast(error.message);button.disabled=false;}
 }
 async function deleteGoal(id){
@@ -223,7 +225,7 @@ async function deleteGoal(id){
 function editGoalItem(id){
   const goal=state.selectedGoal,item=goal?.id===id?goal:goal?.items.find(i=>i.id===id);if(!item)return;
   const dialog=$('record-edit-dialog'),form=$('record-edit-form'),input=$('record-edit-text');
-  input.maxLength=2000;input.value=item.text;dialog.showModal();input.focus();
+  input.maxLength=2000;input.value=item.text;dialog.querySelector('h2').textContent='编辑记录';dialog.showModal();input.focus();
   form.onsubmit=async event=>{event.preventDefault();const text=input.value.trim();if(!text)return;const submit=form.querySelector('[type=submit]');submit.disabled=true;try{await api('/api/goals/items/'+id,{method:'PATCH',body:json({text})});dialog.close();if(state.selectedGoal?.id===goal.id)await renderGoalDetail(goal.id);}catch(error){toast(error.message);}finally{submit.disabled=false;}};
 }
 async function deleteGoalItem(id){
@@ -407,6 +409,29 @@ window.addEventListener('becoming:navigate',event=>{const form=stage.querySelect
 window.addEventListener('becoming:toggle-chat',()=>{if(state.chatOpen){closeChat();return;}const form=stage.querySelector('.learning-update-form');if(form)void saveLearning(form).then(record=>{if(record)openChat();});else openChat();});
 $('chat-return').addEventListener('click',closeChat);
 window.addEventListener('becoming:open-chat',event=>openChat(event.detail?.prompt||'',!!event.detail?.send));
+window.addEventListener('becoming:collect-reply',event=>{
+  const {type,text,scene}=event.detail||{},goal=state.selectedGoal,learning=state.selectedLearning;
+  if(typeof text!=='string'||!text.trim()||!((['action','reflection'].includes(type)&&goal&&scene==='goal:'+goal.id)||(type==='notes'&&learning&&scene==='learning:'+learning.id)))return;
+  const dialog=$('record-edit-dialog'),form=$('record-edit-form'),input=$('record-edit-text'),heading=dialog.querySelector('h2');
+  heading.textContent=type==='action'?'采纳为下一步':type==='reflection'?'收入过程记录':'收进笔记';
+  input.maxLength=type==='notes'?4000:2000;input.value=text;dialog.showModal();input.focus();
+  form.onsubmit=async e=>{
+    e.preventDefault();const content=input.value.trim(),submit=form.querySelector('[type=submit]');if(!content||content.length>input.maxLength){toast('请先选择适当长度的内容');return;}submit.disabled=true;
+    try{
+      if(type==='notes'){
+        const learningForm=stage.querySelector('.learning-update-form');if(!learningForm||learningForm.dataset.id!==learning.id)throw Error('学习工作台已变化');
+        const previous=learningForm.elements.notes.value,combined=[previous,content].filter(Boolean).join('\n\n');
+        if(combined.length>4000)throw Error('笔记总长度超过 4000 字，请缩短收录内容');
+        learningForm.elements.notes.value=combined;
+        if(!await saveLearning(learningForm)){learningForm.elements.notes.value=previous;return;}
+      }else{
+        await api('/api/goals/'+goal.id+'/'+(type==='action'?'actions':'reflections'),{method:'POST',body:json({text:content})});
+        await renderGoalDetail(goal.id);
+      }
+      dialog.close();toast('已收录');
+    }catch(error){toast(error.message);}finally{submit.disabled=false;}
+  };
+});
 
 const params=new URLSearchParams(location.search);
 const hadWorkspace=!!localStorage.getItem('becoming-section');
