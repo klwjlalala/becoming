@@ -58,8 +58,22 @@ createServer(async(req,res)=>{
       try{await body(req);return json(res,201,{exploration:store.createMeaningExploration()});}catch{return json(res,400,{error:'Unable to create exploration'});}
     }
   }
-  const conversationId=url.searchParams.get('exploration')??'default';
-  if(conversationId!=='default'&&!store.isMeaningExploration(conversationId))return json(res,404,{error:'Exploration not found'});
+  const validWorkspace=scene=>{
+    if(typeof scene!=='string')return false;
+    if(/^goal:[1-9]\d{0,9}$/.test(scene)){try{growth.store.goal(Number(scene.slice(5)));return true;}catch{return false;}}
+    if(/^learning:[0-9a-f-]{36}$/.test(scene))return !!store.db.prepare('SELECT 1 FROM learning_records WHERE id=?').get(scene.slice(9));
+    return /^(?:review:[0-9a-f-]{36}|self:[a-z-]{1,40})$/.test(scene);
+  };
+  if(p==='/api/workspace-conversations'&&req.method==='POST'){
+    if(req.headers.origin!=='http://'+host||!req.headers['content-type']?.startsWith('application/json'))return json(res,403,{error:'Invalid request origin'});
+    try{const {scene}=await body(req);if(!validWorkspace(scene))return json(res,404,{error:'Workspace not found'});return json(res,200,{conversation_id:store.ensureWorkspaceConversation(scene)});}
+    catch{return json(res,400,{error:'Invalid workspace'});}
+  }
+  const exploration=url.searchParams.get('exploration'),scene=url.searchParams.get('scene');
+  if(exploration&&scene)return json(res,400,{error:'Conflicting conversation scope'});
+  let conversationId=exploration??'default';
+  if(exploration&&!store.isMeaningExploration(exploration))return json(res,404,{error:'Exploration not found'});
+  if(scene){if(!validWorkspace(scene)||!(conversationId=store.workspaceConversation(scene)))return json(res,404,{error:'Workspace conversation not found'});}
   if(req.method==='GET'&&p==='/api/history'){
     try{
       const around=url.searchParams.get('around');
