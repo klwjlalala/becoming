@@ -313,8 +313,34 @@ function renderTurn(turn,container,pending=null){
   if(pending){const card=renderGrowthCard(pending);if(card)group.append(card);}
   container.append(group);return group;
 }
+// Keep the latest reply visible as the chat becomes measurable or late content
+// changes its height. Browsing older messages/search results explicitly opts out.
+const historyPanel=$('history');
+let followLatest=false,lastPinnedTop=0;
+function jumpToLatest(){
+  if(!followLatest||!historyPanel.clientHeight)return;
+  historyPanel.scrollTo({top:historyPanel.scrollHeight,behavior:'instant'});
+  lastPinnedTop=historyPanel.scrollTop;
+}
+function followLatestMessage(){
+  followLatest=true;jumpToLatest();
+}
+function stopFollowingLatest(){followLatest=false;}
+const historyLayout=new ResizeObserver(jumpToLatest);
+function observeHistoryLayout(){
+  historyLayout.disconnect();historyLayout.observe(historyPanel);
+  for(const child of historyPanel.children)historyLayout.observe(child);
+}
+historyPanel.addEventListener('scroll',()=>{
+  if(!historyPanel.clientHeight)return;
+  const max=Math.max(0,historyPanel.scrollHeight-historyPanel.clientHeight);
+  if(followLatest&&historyPanel.scrollTop<Math.min(lastPinnedTop,max)-2)stopFollowingLatest();
+  else if(followLatest)lastPinnedTop=historyPanel.scrollTop;
+},{passive:true});
+historyPanel.addEventListener('load',jumpToLatest,true);
 function renderHistory(turns,{pending=null,highlightId=null,keepScroll=false}={}){
   const history=$('history'),welcome=welcomeNode,oldHeight=history.scrollHeight,oldTop=history.scrollTop;
+  if(highlightId||keepScroll)stopFollowingLatest();
   history.replaceChildren();
   if(!turns.length){if(workspaceScene){const empty=document.createElement('p');empty.className='scene-empty';empty.textContent='开始这次探讨';history.append(empty);welcome.hidden=true;}else{welcome.hidden=false;history.append(welcome);}}
   else welcome.hidden=true;
@@ -327,8 +353,9 @@ function renderHistory(turns,{pending=null,highlightId=null,keepScroll=false}={}
   if(highlightId){
     const target=history.querySelector('[data-turn-id="'+CSS.escape(highlightId)+'"]');
     if(target){target.classList.add('highlighted');target.scrollIntoView({block:'center',behavior:'smooth'});}
-  }else if(keepScroll)history.scrollTop=oldTop+(history.scrollHeight-oldHeight);
-  else history.scrollTop=history.scrollHeight;
+  }else if(keepScroll)history.scrollTo({top:oldTop+(history.scrollHeight-oldHeight),behavior:'instant'});
+  else followLatestMessage();
+  observeHistoryLayout();
 }
 async function loadHistory({scroll=true,around=null}={}){
   const generation=++historyGeneration;
@@ -338,10 +365,11 @@ async function loadHistory({scroll=true,around=null}={}){
   state.hasMore=around?!!page.has_more_before:!!page.has_more;
   state.pendingGrowth=page.pending_growth||null;
   renderHistory(state.turns,{pending:state.pendingGrowth,highlightId:around,keepScroll:!scroll});
-  if(scroll)$('history').scrollTop=$('history').scrollHeight;
+  if(scroll&&!around)followLatestMessage();
 }
 async function loadOlder(){
   if(!state.before||!state.hasMore||state.busy||chatSwitching)return;
+  stopFollowingLatest();
   const scope=scopeKey();
   const button=$('load-older');button.disabled=true;
   const previousHeight=$('history').scrollHeight,previousTop=$('history').scrollTop;
@@ -350,7 +378,7 @@ async function loadOlder(){
     if(scope!==scopeKey())return;
     state.turns=[...page.turns,...state.turns];state.before=page.before??null;state.hasMore=!!page.has_more;
     renderHistory(state.turns,{pending:state.pendingGrowth,keepScroll:true});
-    $('history').scrollTop=previousTop+($('history').scrollHeight-previousHeight);
+    historyPanel.scrollTo({top:previousTop+(historyPanel.scrollHeight-previousHeight),behavior:'instant'});
   }catch(error){toast(error.message);}
   finally{button.disabled=false;}
 }
@@ -395,7 +423,7 @@ function createPendingGroup(text){
   const user=createMessage('user',text,null,new Date().toISOString());
   const assistant=createMessage('assistant','正在认真组织回复…',null,new Date().toISOString());
   assistant.bubble.classList.add('streaming-placeholder');
-  group.append(user.row,assistant.row);$('history').append(group);$('history').scrollTop=$('history').scrollHeight;
+  group.append(user.row,assistant.row);$('history').append(group);historyLayout.observe(group);followLatestMessage();
   return {group,assistant};
 }
 function addRetry(assistant,text,requestId,group,statusLabel,context=null){
@@ -416,7 +444,7 @@ async function runRequest(text,requestId,group,assistant,context=null){
     });
     if(!response.ok){const body=await response.json().catch(()=>({}));throw new Error(body.error||'发送失败');}
     const turn=await consumeStream(response,(name,payload)=>{
-      if(name==='token'){assistant.bubble.classList.remove('streaming-placeholder');assistant.bubble.textContent+=payload.text||'';$('history').scrollTop=$('history').scrollHeight;}
+      if(name==='token'){assistant.bubble.classList.remove('streaming-placeholder');assistant.bubble.textContent+=payload.text||'';jumpToLatest();}
     });
     await loadHistory({scroll:true});
     void updateStatus();
@@ -438,7 +466,7 @@ async function runRequest(text,requestId,group,assistant,context=null){
     }
   }finally{
     state.busy=false;state.controller=null;$('message').disabled=false;
-    $('stop-button').hidden=true;$('send-button').hidden=false;updateSendState();$('message').focus();
+    $('stop-button').hidden=true;$('send-button').hidden=false;updateSendState();$('message').focus({preventScroll:true});
   }
 }
 function sendMessage(raw,context=null){
@@ -456,7 +484,7 @@ function updateSendState(){
   $('char-count').textContent=$('message').value.length+' / 16000';
 }
 function resizeComposer(){
-  const input=$('message');input.style.height='auto';input.style.height=Math.min(input.scrollHeight,180)+'px';updateSendState();
+  const input=$('message');input.style.height='auto';input.style.height=Math.min(input.scrollHeight,180)+'px';updateSendState();jumpToLatest();
 }
 function setTheme(theme){
   document.documentElement.dataset.theme=theme;localStorage.setItem('becoming-theme',theme);
@@ -517,7 +545,7 @@ function showDemo(){
   recordActions.append(makeButton('暂不保存','subtle-button',()=>toast('已暂时关闭示例卡片')));
   recordActions.append(makeButton('保存示例记录','primary-small',()=>toast('示例交互，不会保存真实记录')));
   record.append(recordIcon,recordContent,recordActions);history.append(record);
-  history.scrollTop=history.scrollHeight;
+  observeHistoryLayout();followLatestMessage();
 }
 async function updateStatus(){
   const warning=$('connection-warning');
@@ -658,7 +686,8 @@ for(const dialog of document.querySelectorAll('dialog.search-dialog')){
   dialog.addEventListener('click',event=>{if(outside&&event.target===dialog)dialog.close();outside=false;});
 }
 window.addEventListener('becoming:chat-visible',()=>{
-  requestAnimationFrame(()=>{$('history').scrollTop=$('history').scrollHeight;resizeComposer();});
+  resizeComposer();followLatestMessage();observeHistoryLayout();
+  requestAnimationFrame(jumpToLatest);
 });
 window.addEventListener('becoming:return-exploration',()=>{if(state.busy){toast('请先停止当前回复');return;}returnFromExploration();});
 window.addEventListener('becoming:start-exploration',()=>void newExploration());
