@@ -454,7 +454,7 @@ def run_practice_audio_case(browser, base):
     page.on("pageerror", lambda error: errors.append(str(error)))
     # Instrument the actual Web Audio oscillator starts, not external audio
     # requests or a mocked product implementation.
-    page.add_init_script("""() => {
+    page.add_init_script("""(() => {
         window.practiceTones = [];
         const create = AudioContext.prototype.createOscillator;
         AudioContext.prototype.createOscillator = function() {
@@ -465,7 +465,7 @@ def run_practice_audio_case(browser, base):
             };
             return osc;
         };
-    }""")
+    })()""")
     try:
         page.goto(base + "/?section=now")
         page.evaluate("() => { let now = Date.now(); Date.now = () => now; window.advanceTestClock = ms => { now += ms; }; }")
