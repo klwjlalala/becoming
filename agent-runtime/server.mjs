@@ -107,7 +107,7 @@ createServer(async(req,res)=>{
   }
   if(req.method==='GET'&&p==='/api/local-data/export'){
     try{
-      const payload={format:'becoming-text-export-v1',exported_at:new Date().toISOString(),conversations:store.conversations().map(conversation=>({...conversation,turns:store.history(-1,conversation.id)})),goals:growth.store.db.prepare('SELECT * FROM growth_items ORDER BY id').all(),learning_records:store.db.prepare('SELECT * FROM learning_records ORDER BY created_at').all(),practice_records:store.db.prepare('SELECT * FROM practice_records ORDER BY created_at').all(),memories:memory?.list()||[],understanding:understanding?.list().map(claim=>understanding.payload(claim))||[]};
+      const payload={format:'becoming-text-export-v1',exported_at:new Date().toISOString(),conversations:store.conversations().map(conversation=>({...conversation,turns:store.history(-1,conversation.id)})),goals:growth.store.db.prepare('SELECT * FROM growth_items ORDER BY id').all(),learning_records:store.db.prepare('SELECT * FROM learning_records ORDER BY created_at').all(),practice_records:store.db.prepare('SELECT * FROM practice_records ORDER BY created_at').all(),fragments:store.fragments(),memories:memory?.list()||[],understanding:understanding?.list().map(claim=>understanding.payload(claim))||[]};
       res.setHeader('Content-Disposition','attachment; filename="becoming-text-data.json"');return json(res,200,payload);
     }catch{return json(res,500,{error:'Unable to export local text data'});}
   }
@@ -188,10 +188,26 @@ createServer(async(req,res)=>{
     try{return json(res,201,{record:store.createPracticeRecord(await body(req))});}
     catch{return json(res,400,{error:'Unable to save practice record'});}
   }
+  if(req.method==='GET'&&p==='/api/fragments')return json(res,200,{records:store.fragments()});
+  if(req.method==='POST'&&p==='/api/fragments'){
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    try{return json(res,201,{record:store.createFragment(await body(req))});}
+    catch{return json(res,400,{error:'Unable to save fragment'});}
+  }
+  const fragmentMatch=p.match(/^\/api\/fragments\/([0-9a-f-]{36})$/i);
+  if(req.method==='PATCH'&&fragmentMatch){
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    try{return json(res,200,{record:store.updateFragment(fragmentMatch[1],await body(req))});}
+    catch{return json(res,400,{error:'Unable to update fragment'});}
+  }
+  if(req.method==='DELETE'&&fragmentMatch){
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    return store.deleteFragment(fragmentMatch[1])?json(res,200,{deleted:true}):json(res,404,{error:'Fragment not found'});
+  }
   if(req.method==='GET'&&p==='/api/past'){
     try{
       const goals=growth.store.read('list_goals',{offset:0}).items.map(goal=>({...goal,entries:growth.store.read('get_goal',{goal_id:goal.id,offset:0}).items}));
-      return json(res,200,{learning_records:store.learningRecords(100),practice_records:store.practiceRecords(100),goals,meaning_explorations:store.meaningExplorations()});
+      return json(res,200,{learning_records:store.learningRecords(100),practice_records:store.practiceRecords(100),fragments:store.fragments(),goals,meaning_explorations:store.meaningExplorations()});
     }catch{return json(res,500,{error:'Unable to load personal history'});}
   }
   if(req.method==='GET'&&p==='/api/memories')return json(res,200,{memories:memory?.list()||[]});
