@@ -207,9 +207,28 @@ async function renderGoalDetail(id){
     $('goal-reflection-form').addEventListener('submit',event=>addGoalChild(event,state.selectedGoal.id,'reflections'));
   }catch(error){stage.innerHTML='<div class="product-page"><button class="back-link" data-action="goal-back" type="button">'+iconSvg('arrowLeft')+' 返回目标列表</button><div class="empty-state error-state">'+esc(error.message)+'</div></div>';}
 }
-async function updateGoalItem(id,patch){
-  try{await api('/api/goals/items/'+id,{method:'PATCH',body:json(patch)});toast('已更新');await renderGoalDetail(state.selectedGoal.id);}
-  catch(error){toast(error.message);if(state.selectedGoal)await renderGoalDetail(state.selectedGoal.id);}
+let goalPatchTail=Promise.resolve();
+function updateGoalItem(id,patch){
+  const goalId=state.selectedGoal?.id;if(!goalId)return;
+  const run=async()=>{
+    try{
+      const {record}=await api('/api/goals/items/'+id,{method:'PATCH',body:json(patch)});
+      if(state.selectedGoal?.id!==goalId)return;
+      if(id===goalId){
+        // Updating goal metadata should not replace the active select or textarea.
+        state.selectedGoal={...state.selectedGoal,...record};
+      }else{
+        state.selectedGoal.items=state.selectedGoal.items.map(item=>item.id===id?record:item);
+        const badge=stage.querySelector('[data-action="toggle-action"][data-id="'+id+'"]')?.closest('.record-row')?.querySelector('.status-pill');
+        if(badge){badge.className='status-pill '+record.status;badge.textContent=statusLabel(record.status);}
+      }
+      toast('已更新');
+    }catch(error){
+      toast(error.message);if(state.selectedGoal?.id===goalId)await renderGoalDetail(goalId);
+    }
+  };
+  goalPatchTail=goalPatchTail.catch(()=>{}).then(run);
+  return goalPatchTail;
 }
 async function addGoalChild(event,id,kind){
   event.preventDefault();const form=event.currentTarget,text=form.querySelector('[name="text"]').value.trim();if(!text)return;
