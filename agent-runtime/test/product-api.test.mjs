@@ -74,6 +74,17 @@ test('three-space product APIs persist goals, learning, practice and past record
 
     result=await jsonRequest(base,'/api/goals/'+goal.id);
     assert.equal(result.response.status,200);assert.equal(result.data.goal.status,'paused');assert.equal(result.data.items.length,2);
+    result=await jsonRequest(base,'/api/goals/items/'+goal.id,'PATCH',{motivation:'自由创造',status:'exploring'});
+    assert.equal(result.response.status,200);assert.equal(result.data.record.motivation,'自由创造');assert.equal(result.data.record.status,'exploring');
+    const goalScene='goal:'+goal.id;
+    const opened=await jsonRequest(base,'/api/workspace-conversations','POST',{scene:goalScene});
+    assert.equal(opened.response.status,200);
+    const reopened=await jsonRequest(base,'/api/workspace-conversations','POST',{scene:goalScene});
+    assert.equal(reopened.data.conversation_id,opened.data.conversation_id);
+    assert.equal((await jsonRequest(base,'/api/history?scene='+encodeURIComponent(goalScene))).response.status,200);
+    assert.equal((await jsonRequest(base,'/api/workspace-conversations','POST',{scene:'goal:99999'})).response.status,404);
+    assert.equal((await jsonRequest(base,'/api/history?scene='+encodeURIComponent('goal:99999'))).response.status,404);
+
 
     result=await jsonRequest(base,'/api/learning','POST',{topic:'Python 异步编程',intention:'理解事件循环并完成练习'});
     assert.equal(result.response.status,201);
@@ -114,6 +125,16 @@ test('three-space product APIs persist goals, learning, practice and past record
     assert.equal(result.response.status,400);
     result=await jsonRequest(base,'/api/chat/stream','POST',{text:'帮我回顾最近的学习情况',request_id:'4bcb56b1-57f8-4f58-9c55-0123456789ab',context:{instruction:'参考用户的记录',data:{notes:'测试资料'}}});
     assert.equal(result.response.status,200);
+    result=await jsonRequest(base,'/api/local-data/export');
+    assert.equal(result.response.status,200);assert.equal(result.data.format,'becoming-text-export-v1');assert.equal(result.data.learning_records.length,1);
+    assert.ok(result.data.conversations.some(c=>c.id===opened.data.conversation_id));
+    assert.equal(result.data.goals.find(g=>g.id===goal.id).motivation,'自由创造');
+    result=await jsonRequest(base,'/api/model-status');assert.equal(result.response.status,200);assert.equal(result.data.gateway_reachable,false);
+    result=await jsonRequest(base,'/api/self-understanding');assert.equal(result.data.enabled,false);assert.deepEqual(result.data.claims,[]);
+    result=await jsonRequest(base,'/api/local-data/daily-chat','DELETE');assert.equal(result.response.status,200);
+    assert.equal((await jsonRequest(base,'/api/history')).data.turns.length,0);
+    assert.equal((await jsonRequest(base,'/api/history?scene='+encodeURIComponent(goalScene))).response.status,200);
+    assert.equal((await jsonRequest(base,'/api/learning')).data.records.length,1);
   }finally{
     child.kill('SIGTERM');
     await delay(100);
