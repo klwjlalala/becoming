@@ -161,7 +161,7 @@ function compassLayer(dimensions,key){
 function renderCompassChart(){
   const target=$('compass-chart');if(!target||!compassDraft)return;
   const dims=compassDraft;
-  target.innerHTML='<svg viewBox="0 0 360 272" role="img" aria-label="生命罗盘：自己定义的投入与向往，不是成长评分">'+
+  target.innerHTML='<svg viewBox="-30 0 420 272" role="group" aria-label="生命罗盘：自己定义的投入与向往，不是成长评分">'+
     [0.25,0.5,0.75,1].map(r=>'<polygon class="compass-grid" points="'+compassPoints(r)+'"/>').join('')+
     dims.map((d,i)=>{const [x,y]=compassPoint(i);return '<line class="compass-axis" x1="180" y1="136" x2="'+x+'" y2="'+y+'"/>';}).join('')+
     compassLayer(dims,'current')+compassLayer(dims,'aspiration')+
@@ -479,7 +479,7 @@ function syncImmersion(){
   if($('practice-reopen'))$('practice-reopen').hidden=!p||active;
 }
 function setImmersion(active){
-  if(!state.practice)return;
+  if(!state.practice||!$('practice-space'))return;
   state.practice.immersive=active;syncImmersion();
   if(active)($('practice-finish').hidden?$('practice-cancel'):$('practice-finish')).focus({preventScroll:true});
   else $('practice-reopen')?.focus({preventScroll:true});
@@ -537,7 +537,7 @@ function practiceMode(mode){
   $('practice-clock').textContent=clock(Number($('practice-duration').value));
 }
 function startPractice(){
-  if(state.practice)return;
+  if(state.practice||!$('practice-duration'))return;
   const duration=Number($('practice-duration').value);
   if(!Number.isSafeInteger(duration)||duration<1)return;
   const p={duration,mode:state.practiceMode||'breathing',pattern:practicePattern(),startedAt:Date.now(),running:true,immersive:true,lastPhase:0,note:'',interval:setInterval(updatePractice,250)};
@@ -555,6 +555,7 @@ function updatePractice(){
     const label=p.mode==='focus'?'专注中':p.mode==='breathing'?phase.label:'自然呼吸';
     const orb=$('breath-orb');orb.style.setProperty('--phase-length',phase.length+'s');
     orb.classList.toggle('inhale',label==='吸气');orb.classList.toggle('exhale',label==='呼气');orb.classList.toggle('hold',label==='停顿');
+    orb.classList.toggle('hold-expanded',label==='停顿'&&phase.index%breathingPatterns[p.pattern].length===1);
     $('breath-phase').textContent=label;$('practice-clock').textContent=clock(remaining);
     $('practice-progress').setAttribute('stroke-dashoffset',String(100*(1-elapsed/p.duration)));
     if(p.mode==='grounding')$('practice-guide').textContent=groundingSteps[Math.min(5,Math.floor(elapsed/30))];
@@ -569,9 +570,9 @@ async function finishPractice(save){
   const p=state.practice;if(!p||p.saving)return;
   if(p.running)endPractice();
   if(save&&p.completed>0){
-    p.saving=true;if($('practice-save'))$('practice-save').disabled=true;
+    p.saving=true;if($('practice-save'))$('practice-save').disabled=true;if($('practice-cancel'))$('practice-cancel').disabled=true;
     try{await api('/api/practice',{method:'POST',body:json({kind:practiceModes[p.mode].kind,title:practiceModes[p.mode].title,duration_seconds:p.duration,completed_seconds:p.completed,note:p.note||''})});toast('练习已记录');}
-    catch(error){p.saving=false;if($('practice-save'))$('practice-save').disabled=false;toast(error.message);return;}
+    catch(error){p.saving=false;if($('practice-save'))$('practice-save').disabled=false;if($('practice-cancel'))$('practice-cancel').disabled=false;toast(error.message);return;}
   }
   state.practice=null;stopAmbience();syncPracticeUI();$('practice-start')?.focus({preventScroll:true});
 }
@@ -586,6 +587,7 @@ function syncPracticeUI(){
   syncPracticeAudioUI();
   const hint=$('practice-hint');hint.hidden=!(p&&!p.running&&!p.completed);hint.textContent=hint.hidden?'':'练习时长不足 1 秒，未生成记录';
   $('practice-duration').disabled=!!p;stage.querySelectorAll('[data-mode]').forEach(b=>b.disabled=!!p);
+  $('practice-save').disabled=!!p?.saving;$('practice-cancel').disabled=!!p?.saving;
   $('practice-start').hidden=!!p;$('practice-finish').hidden=!p?.running;$('practice-save').hidden=!p||p.running||!p.completed;$('practice-cancel').hidden=!p||p.running;
   $('practice-note-wrap').hidden=!p||p.running||!p.completed;$('practice-note').value=p?.note||'';
   $('practice-next').hidden=!p||p.running||p.mode!=='reset'||!p.completed;
