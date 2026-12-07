@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import {Store} from '../store.mjs';
 import {Agent} from '../agent.mjs';
 import {GrowthStore,GrowthTools} from '../growth.mjs';
+import {DatabaseSync} from 'node:sqlite';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 const call=(tool,args)=>'GROWTH_TOOL\n'+JSON.stringify({tool,args});
 test('actual agent tool lifecycle, user confirmation, one-shot and read result',async()=>{
  const store=new Store(':memory:'),g=new GrowthStore(':memory:');let response=call('create_goal',{text:'练习阅读'}),last;
@@ -94,4 +98,27 @@ test('explicit named read never substitutes stale history; one bounded retry get
  calls=0;model.complete=async()=>{calls++;return '旧目标';};const failed=await a.reply('请调用 get_goal，goal_id=1');assert.equal(calls,2);assert.equal(failed.event.growth.status,'rejected');
  model.complete=async()=>call('delete_item',{id:goal.id});const wrong=await a.reply('明确调用 get_goal，goal_id=1');assert.equal(wrong.event.growth.status,'rejected');assert.equal(wrong.pending_growth,null);assert.ok(g.item(goal.id));
  calls=0;model.complete=async()=>{calls++;return '自然交流';};assert.equal((await a.reply('我们聊聊 get_goal 的作用')).assistant,'自然交流');assert.equal(calls,1);g.close();s.close();
+});
+
+test('legacy growth database migration preserves IDs, hierarchy, versions and autoincrement; five goal states and motivation persist',()=>{
+ const directory=mkdtempSync(join(tmpdir(),'becoming-growth-v2-')),path=join(directory,'growth.sqlite3');
+ try{
+  const old=new DatabaseSync(path);
+  old.exec(`PRAGMA foreign_keys=ON;
+    CREATE TABLE growth_items(id INTEGER PRIMARY KEY AUTOINCREMENT,kind TEXT NOT NULL,goal_id INTEGER REFERENCES growth_items(id) ON DELETE CASCADE,text TEXT NOT NULL,status TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,CHECK((kind='goal' AND goal_id IS NULL AND status IN ('active','paused','completed')) OR (kind='action' AND goal_id IS NOT NULL AND status IN ('pending','done','skipped')) OR (kind='reflection' AND goal_id IS NOT NULL AND status='recorded')));
+    INSERT INTO growth_items(id,kind,text,status,version) VALUES(1,'goal','旧目标','paused',4);
+    INSERT INTO growth_items(id,kind,goal_id,text,status) VALUES(2,'action',1,'旧行动','done');
+    INSERT INTO growth_items(id,kind,text,status) VALUES(19,'goal','已删除','active');
+    DELETE FROM growth_items WHERE id=19;`);old.close();
+  const migrated=new GrowthStore(path);
+  assert.equal(migrated.goal(1).version,4);assert.equal(migrated.goal(1).motivation,'');
+  assert.equal(migrated.item(2).goal_id,1);assert.equal(migrated.item(2).status,'done');
+  for(const status of ['exploring','active','paused','completed','abandoned']){
+   const result=migrated.apply(migrated.prepare('update_item',{id:1,status,motivation:'真正想做的事'}));assert.equal(result.record.status,status);
+  }
+  assert.throws(()=>migrated.prepare('update_item',{id:2,motivation:'不适用'}));
+  const created=migrated.apply(migrated.prepare('create_goal',{text:'新目标'})).record;assert.ok(created.id>19);migrated.close();
+  const reopened=new GrowthStore(path);assert.equal(reopened.goal(1).motivation,'真正想做的事');assert.equal(reopened.goal(1).status,'abandoned');
+  reopened.apply(reopened.prepare('delete_item',{id:1}));assert.throws(()=>reopened.item(2));reopened.close();
+ }finally{rmSync(directory,{recursive:true,force:true});}
 });
