@@ -51,6 +51,9 @@ export class Store {
     if(!this.db.prepare('PRAGMA table_info(turns)').all().some(c=>c.name==='conversation_id'))this.db.exec("ALTER TABLE turns ADD COLUMN conversation_id TEXT NOT NULL DEFAULT 'default'");
     if(!this.db.prepare('PRAGMA table_info(turns)').all().some(c=>c.name==='assistant_blocks'))this.db.exec("ALTER TABLE turns ADD COLUMN assistant_blocks TEXT NOT NULL DEFAULT '[]'");
     if(!this.db.prepare('PRAGMA table_info(background_jobs)').all().some(c=>c.name==='priority'))this.db.exec('ALTER TABLE background_jobs ADD COLUMN priority INTEGER NOT NULL DEFAULT 0');
+    const fragmentColumns=this.db.prepare('PRAGMA table_info(personal_fragments)').all().map(c=>c.name);
+    if(!fragmentColumns.includes('record_kind'))this.db.exec("ALTER TABLE personal_fragments ADD COLUMN record_kind TEXT NOT NULL DEFAULT 'fragment' CHECK(record_kind IN ('fragment','review','goal_closure'))");
+    if(!fragmentColumns.includes('title'))this.db.exec("ALTER TABLE personal_fragments ADD COLUMN title TEXT NOT NULL DEFAULT ''");
     this.db.exec('CREATE INDEX IF NOT EXISTS turns_conversation ON turns(conversation_id)');
     this.db.exec("UPDATE background_jobs SET status=CASE WHEN attempts>=3 THEN 'failed' ELSE 'pending' END,error='Interrupted' WHERE status='running'");
     this.db.exec("UPDATE background_jobs SET status='done',error=NULL WHERE kind='long_memory.extract' AND turn_id IN (SELECT turn_id FROM long_memory_extraction_receipts)");
@@ -196,13 +199,23 @@ export class Store {
     return this.db.prepare('SELECT * FROM practice_records ORDER BY created_at DESC,id DESC LIMIT ?').all(limit).map(row=>({...row}));
   }
   createFragment(input){
-    if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['text','source_turn_id','source_role'].includes(k)))throw Error('Invalid fragment');
+    if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['text','source_turn_id','source_role','record_kind'].includes(k)))throw Error('Invalid fragment');
     const text=typeof input.text==='string'?input.text.trim():'',role=input.source_role??'note',source=input.source_turn_id??null;
     if(!text||text.length>4000||!['note','user','assistant'].includes(role))throw Error('Invalid fragment');
     if(role==='note'?source!==null:typeof source!=='string'||!this.turn(source))throw Error('Invalid fragment source');
-    const time=new Date().toISOString(),record={id:randomUUID(),text,source_turn_id:source,source_role:role,created_at:time,updated_at:time};
-    this.db.prepare('INSERT INTO personal_fragments VALUES(?,?,?,?,?,?)').run(record.id,text,source,role,time,time);
+    const kind=input.record_kind??'fragment';
+    if(!['fragment','review'].includes(kind))throw Error('Invalid record kind');
+    if(kind==='review'&&(role!=='assistant'||!this.turn(source)?.conversation_id?.startsWith('workspace:review:')))throw Error('Invalid review source');
+    return this.insertPersonalRecord({text,source_turn_id:source,source_role:role,record_kind:kind,title:kind==='review'?'阶段回顾':''});
+  }
+  insertPersonalRecord({text,source_turn_id=null,source_role='note',record_kind='fragment',title=''}){
+    const time=new Date().toISOString(),record={id:randomUUID(),text,source_turn_id,source_role,created_at:time,updated_at:time,record_kind,title};
+    this.db.prepare('INSERT INTO personal_fragments(id,text,source_turn_id,source_role,created_at,updated_at,record_kind,title) VALUES(?,?,?,?,?,?,?,?)').run(record.id,text,source_turn_id,source_role,time,time,record_kind,title);
     return record;
+  }
+  createGoalConclusion(input,goal){
+    if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).length!==1||typeof input.text!=='string'||!input.text.trim()||input.text.trim().length>2000||!goal||!['completed','abandoned'].includes(goal.status))throw Error('Invalid goal conclusion');
+    return this.insertPersonalRecord({text:input.text.trim(),record_kind:'goal_closure',title:(goal.status==='completed'?'已实现 · ':'已放下 · ')+goal.text});
   }
   fragments(){
     return this.db.prepare('SELECT * FROM personal_fragments ORDER BY created_at DESC,id DESC').all().map(row=>({...row}));
