@@ -693,3 +693,19 @@ html,body,.app-shell{background:var(--ground)}
 #record-edit-text{width:100%;box-sizing:border-box;resize:vertical;padding:12px;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:8px;font:inherit;margin-bottom:16px}
 #practice-hint{font-size:12px;color:var(--muted)}
 @media(max-width:760px){.porch{padding:22px 0 6px}.porch-grid{display:block}.porch-focus{position:static;min-height:0;margin-top:24px}.quiet-input{margin:12px auto 0}.first-run-intro{max-height:42%;overflow:auto}.record-row{flex-wrap:wrap}.record-controls{margin-left:auto}}
+
+.settings-section{display:grid;gap:8px;padding:16px 0;border-top:1px solid var(--line)}
+.settings-section h3,.settings-section p{margin:0}
+.settings-section small{font-size:12px;color:var(--muted);line-height:1.7}
+.settings-section button,.settings-section a{justify-self:start}
+.self-claim{padding:16px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.claim-basis,.claim-actions{font-size:12px;color:var(--muted)}
+.claim-content{font-size:15px;line-height:1.8;margin:8px 0}
+.self-claim blockquote{font-size:13px;line-height:1.7;color:var(--muted);border-left:1px solid var(--line);padding-left:12px;margin:10px 0}
+.self-claim blockquote small{display:block;margin-top:3px;font-size:12px}
+.claim-actions{display:flex;gap:8px;flex-wrap:wrap}
+.goal-motivation{display:grid;gap:6px}
+.goal-motivation label{color:var(--muted);font-size:13px}
+.goal-motivation textarea{border:0;border-bottom:1px solid var(--line);padding:8px 0;background:transparent;color:var(--ink);font:inherit;resize:vertical;line-height:1.8}
+.goal-motivation button{justify-self:start}
+.scene-empty{color:var(--muted);text-align:center;margin:50px 0;font-size:14px}
