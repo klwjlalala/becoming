@@ -267,6 +267,14 @@ function createMessage(role,text,turnId=null,createdAt=null,contentBlocks=[]){
       catch{toast('当前环境无法访问剪贴板');}
     }));
   }
+  if(role==='assistant'&&turnId&&text&&(workspaceScene?.startsWith('goal:')||workspaceScene?.startsWith('learning:'))){
+    const type=workspaceScene.startsWith('goal:')?'action':'notes';
+    actions.append(makeButton(type==='action'?'采纳为下一步':'收进笔记','message-action',()=>{
+      const selection=window.getSelection(),selected=selection?.anchorNode&&bubble.contains(selection.anchorNode)&&bubble.contains(selection.focusNode)?selection.toString().trim():'';
+      window.dispatchEvent(new CustomEvent('becoming:collect-reply',{detail:{type,text:selected||text,scene:workspaceScene}}));
+    }));
+    if(type==='action')actions.append(makeButton('收入过程记录','message-action',()=>window.dispatchEvent(new CustomEvent('becoming:collect-reply',{detail:{type:'reflection',text,scene:workspaceScene}}))));
+  }
   body.append(actions);
   if(role==='assistant')row.append(avatar,body);else row.append(body,avatar);
   return {row,bubble,meta,actions};
