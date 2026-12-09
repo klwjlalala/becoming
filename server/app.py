@@ -205,7 +205,7 @@ def embeddings(request: EmbeddingRequest):
         rows=result["data"]
         if not isinstance(rows,list) or len(rows)!=len(request.texts):
             raise ValueError("Invalid embedding batch")
-                indexed={}
+        indexed={}
         for row in rows:
             i,v=row["index"],row["embedding"]
             if type(i) is not int or not 0<=i<len(rows) or i in indexed or not isinstance(v,list) or not 0<len(v)<=8192 or any(type(x) not in (int,float) or not math.isfinite(x) for x in v):
