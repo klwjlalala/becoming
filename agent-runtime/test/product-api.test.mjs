@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import {DatabaseSync} from 'node:sqlite';
+import {randomUUID} from 'node:crypto';
 import {createServer as createHttpServer} from 'node:http';
 import {createServer as createNetServer} from 'node:net';
 import {mkdtempSync,rmSync} from 'node:fs';
@@ -9,6 +11,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 import {Store} from '../store.mjs';
+import {GrowthStore} from '../growth.mjs';
 
 async function freePort(){
   const server=createNetServer();
@@ -17,8 +20,9 @@ async function freePort(){
   await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));
   return port;
 }
-async function jsonRequest(base,path,method='GET',payload=null){
+async function jsonRequest(base,path,method='GET',payload=null,idempotencyKey=null){
   const headers=method==='GET'?{}:{'origin':base,...(payload===null?{}:{'content-type':'application/json'})};
+  if(method==='POST'&&payload!==null)headers['idempotency-key']=idempotencyKey||randomUUID();
   const response=await fetch(base+path,{method,headers,body:payload===null?undefined:JSON.stringify(payload)});
   return {response,data:await response.json().catch(()=>({}))};
 }
@@ -65,7 +69,7 @@ test('three-space product APIs persist goals, learning, practice and past record
     const dimensions=compass.data.dimensions.map((d,i)=>i===0?{...d,name:'自由创造',current:'适中',aspiration:'重心',note:'自己定义的方向'}:d);
     assert.equal((await jsonRequest(base,'/api/life-compass','PUT',{dimensions})).response.status,200);
     assert.equal((await jsonRequest(base,'/api/life-compass','PUT',{dimensions:dimensions.map(d=>({...d,current:99}))})).response.status,400);
-    assert.equal((await jsonRequest(base,'/api/goals/999999/dimension','PUT',{dimension_id:1})).response.status,400);
+    assert.equal((await jsonRequest(base,'/api/goals/999999/dimension','PUT',{dimension_id:1})).response.status,404);
     assert.equal((await jsonRequest(base,'/api/goals/'+goal.id+'/dimension','PUT',{dimension_id:9})).response.status,400);
     assert.equal((await jsonRequest(base,'/api/goals/'+goal.id+'/dimension','PUT',{dimension_id:1})).response.status,200);
     assert.equal((await jsonRequest(base,'/api/life-compass')).data.links[0].goal_id,goal.id);
@@ -102,9 +106,14 @@ test('three-space product APIs persist goals, learning, practice and past record
     assert.equal((await jsonRequest(base,'/api/history?scene='+encodeURIComponent('goal:99999'))).response.status,404);
 
 
-    result=await jsonRequest(base,'/api/learning','POST',{topic:'Python 异步编程',intention:'理解事件循环并完成练习'});
+    const learningPayload={topic:'Python 异步编程',intention:'理解事件循环并完成练习'},learningKey=randomUUID();
+    result=await jsonRequest(base,'/api/learning','POST',learningPayload,learningKey);
     assert.equal(result.response.status,201);
     const learning=result.data.record;assert.equal(learning.status,'active');
+    const duplicateLearning=await jsonRequest(base,'/api/learning','POST',learningPayload,learningKey);
+    assert.equal(duplicateLearning.response.status,201);assert.equal(duplicateLearning.data.record.id,learning.id,'A retried learning create must return the original record');
+    const conflictingLearning=await jsonRequest(base,'/api/learning','POST',{topic:'另一主题'},learningKey);
+    assert.equal(conflictingLearning.response.status,409,'An idempotency key cannot be reused with a different payload');
     result=await jsonRequest(base,'/api/learning');
     assert.equal(result.response.status,200);assert.equal(result.data.records.length,1);
 
@@ -113,9 +122,21 @@ test('three-space product APIs persist goals, learning, practice and past record
 
     result=await jsonRequest(base,'/api/learning','POST',{topic:''});
     assert.equal(result.response.status,400);
+    const invalidJson=await fetch(base+'/api/learning',{method:'POST',headers:{origin:base,'content-type':'application/json','idempotency-key':randomUUID()},body:'{'});
+    assert.equal(invalidJson.status,400,'Malformed JSON is a client error');
+    const failureDb=new DatabaseSync(join(dir,'agent.sqlite3'));
+    failureDb.exec("CREATE TRIGGER fail_learning_insert BEFORE INSERT ON learning_records BEGIN SELECT RAISE(FAIL,'simulated database write failure'); END;");
+    failureDb.close();
+    const databaseFailure=await jsonRequest(base,'/api/learning','POST',{topic:'触发数据库写入失败'});
+    assert.equal(databaseFailure.response.status,500,'Unexpected database failures must not be mislabeled as bad input');
+    assert.equal(databaseFailure.data.error,'Unable to create learning record');
+    const cleanupDb=new DatabaseSync(join(dir,'agent.sqlite3'));cleanupDb.exec('DROP TRIGGER fail_learning_insert');cleanupDb.close();
 
-    result=await jsonRequest(base,'/api/practice','POST',{kind:'meditation',title:'呼吸觉察',duration_seconds:180,completed_seconds:165});
+    const practicePayload={kind:'meditation',title:'呼吸觉察',duration_seconds:180,completed_seconds:165},practiceKey=randomUUID();
+    result=await jsonRequest(base,'/api/practice','POST',practicePayload,practiceKey);
     assert.equal(result.response.status,201);assert.equal(result.data.record.completed_seconds,165);
+    const duplicatePractice=await jsonRequest(base,'/api/practice','POST',practicePayload,practiceKey);
+    assert.equal(duplicatePractice.response.status,201);assert.equal(duplicatePractice.data.record.id,result.data.record.id);
     result=await jsonRequest(base,'/api/practice');
     assert.equal(result.response.status,200);assert.equal(result.data.records.length,1);
 
@@ -129,8 +150,11 @@ test('three-space product APIs persist goals, learning, practice and past record
     assert.equal(result.data.goals.length,1);
     assert.equal(result.data.goals[0].entries.length,2);
 
-    const note=await jsonRequest(base,'/api/fragments','POST',{text:'随手记下一念'});
+    const fragmentPayload={text:'随手记下一念'},fragmentKey=randomUUID();
+    const note=await jsonRequest(base,'/api/fragments','POST',fragmentPayload,fragmentKey);
     assert.equal(note.response.status,201);assert.equal(note.data.record.source_role,'note');
+    const duplicateNote=await jsonRequest(base,'/api/fragments','POST',fragmentPayload,fragmentKey);
+    assert.equal(duplicateNote.response.status,201);assert.equal(duplicateNote.data.record.id,note.data.record.id);
     const fragmentId=note.data.record.id;
     const invalid=await jsonRequest(base,'/api/fragments','POST',{text:'伪造来源',source_role:'user',source_turn_id:'missing'});
     assert.equal(invalid.response.status,400);
@@ -171,6 +195,9 @@ test('three-space product APIs persist goals, learning, practice and past record
     assert.equal((await jsonRequest(base,'/api/history')).data.turns.length,0);
     assert.equal((await jsonRequest(base,'/api/history?scene='+encodeURIComponent(goalScene))).response.status,200);
     assert.equal((await jsonRequest(base,'/api/learning')).data.records.length,1);
+    assert.equal((await jsonRequest(base,'/api/goals/'+goal.id+'/dimension','PUT',{dimension_id:2})).response.status,200);
+    assert.equal((await jsonRequest(base,'/api/goals/items/'+goal.id,'DELETE')).response.status,200);
+    assert.deepEqual((await jsonRequest(base,'/api/life-compass')).data.links,[],'Deleting a goal must cascade its dimension link');
   }finally{
     child.kill('SIGTERM');
     await delay(100);
@@ -238,20 +265,39 @@ test('typed review and goal conclusion snapshots validate provenance and survive
   store.close();
 });
 
-test('life compass persists editable qualitative dimensions and links without filling unknown values',()=>{
-  const dir=mkdtempSync(join(tmpdir(),'becoming-compass-')),path=join(dir,'agent.sqlite3');
+test('life compass dimensions stay in the transcript store while goal links are owned by the growth store',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'becoming-compass-')),path=join(dir,'agent.sqlite3'),growthPath=join(dir,'growth.sqlite3');
+  let first=new Store(path),growth=new GrowthStore(growthPath);
   try{
-    const first=new Store(path);
     const original=first.lifeCompass();
     const dimensions=original.dimensions.map((d,i)=>i===2?{...d,name:'休息与健康',aspiration:'较多',current:null,note:'我希望拥有恢复的时间'}:d);
-    first.updateLifeCompass({dimensions});first.setGoalDimension(100,3);
+    first.updateLifeCompass({dimensions});
+    const goalId=Number(growth.db.prepare("INSERT INTO growth_items(kind,text,status) VALUES('goal','测试目标','active')").run().lastInsertRowid);
+    growth.setGoalDimension(goalId,3);
     assert.throws(()=>first.updateLifeCompass({dimensions:dimensions.map(d=>({...d,name:'重复'}))}));
-    assert.throws(()=>first.setGoalDimension(100,0));
-    first.close();
-    const reopened=new Store(path);
-    assert.deepEqual(reopened.lifeCompass().dimensions,dimensions);
-    assert.deepEqual(reopened.lifeCompass().links.map(x=>({...x})),[{goal_id:100,dimension_id:3}]);
-    reopened.setGoalDimension(100,null);assert.deepEqual(reopened.lifeCompass().links,[]);
-    reopened.close();
-  }finally{rmSync(dir,{recursive:true,force:true});}
+    assert.throws(()=>growth.setGoalDimension(goalId,0));
+    first.close();growth.close();
+    first=new Store(path);growth=new GrowthStore(growthPath);
+    assert.deepEqual(first.lifeCompass().dimensions,dimensions);
+    assert.deepEqual(growth.goalDimensions().map(row=>({...row})),[{goal_id:goalId,dimension_id:3}]);
+    growth.setGoalDimension(goalId,null);assert.deepEqual(growth.goalDimensions(),[]);
+  }finally{try{first.close();}catch{}try{growth.close();}catch{}rmSync(dir,{recursive:true,force:true});}
+});
+
+test('legacy goal dimension links migrate idempotently and cascade with goal deletion',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'becoming-compass-migration-')),path=join(dir,'agent.sqlite3'),growthPath=join(dir,'growth.sqlite3');
+  const store=new Store(path),growth=new GrowthStore(growthPath);
+  try{
+    const goalId=Number(growth.db.prepare("INSERT INTO growth_items(kind,text,status) VALUES('goal','旧目标','active')").run().lastInsertRowid);
+    store.db.exec('CREATE TABLE goal_dimensions(goal_id INTEGER PRIMARY KEY,dimension_id INTEGER NOT NULL CHECK(dimension_id BETWEEN 1 AND 5))');
+    store.db.prepare('INSERT INTO goal_dimensions(goal_id,dimension_id) VALUES(?,?)').run(goalId,4);
+    store.db.prepare('INSERT INTO goal_dimensions(goal_id,dimension_id) VALUES(?,?)').run(999999,2);
+    const migration=growth.importGoalDimensions(store.legacyGoalDimensions());
+    assert.deepEqual(migration,{migrated:1,orphaned:[999999]});
+    assert.deepEqual(growth.goalDimensions().map(row=>({...row})),[{goal_id:goalId,dimension_id:4}]);
+    store.dropLegacyGoalDimensions();
+    const preview=growth.prepare('delete_item',{id:goalId});growth.apply(preview);
+    assert.deepEqual(growth.goalDimensions(),[],'Foreign-key cascade must remove the link with its goal');
+    assert.deepEqual(store.legacyGoalDimensions(),[]);
+  }finally{store.close();growth.close();rmSync(dir,{recursive:true,force:true});}
 });

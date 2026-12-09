@@ -1,5 +1,7 @@
 """Development-only stateless LLM gateway. The agent lives entirely in Node."""
 import json
+import logging
+import math
 import base64
 import os
 import re
@@ -9,6 +11,8 @@ from urllib.error import HTTPError
 from urllib.parse import urlparse
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
+
+logger = logging.getLogger(__name__)
 from pydantic import BaseModel, Field, model_validator
 from becoming.models import NoRedirect
 
@@ -105,6 +109,7 @@ def llm(request: Completion):
     except HTTPException:
         raise
     except Exception:
+        logger.exception("Upstream model request failed")
         raise HTTPException(502,"Upstream model request failed") from None
 
 
@@ -183,6 +188,7 @@ def generate_image(request: ImageGenerationRequest):
     except HTTPException:
         raise
     except Exception:
+        logger.exception("Upstream image generation failed")
         raise HTTPException(502,"Upstream image generation failed") from None
 
 
@@ -204,7 +210,6 @@ def embeddings(request: EmbeddingRequest):
         rows=result["data"]
         if not isinstance(rows,list) or len(rows)!=len(request.texts):
             raise ValueError("Invalid embedding batch")
-        import math
         indexed={}
         for row in rows:
             i,v=row["index"],row["embedding"]
@@ -215,4 +220,5 @@ def embeddings(request: EmbeddingRequest):
     except HTTPException:
         raise
     except Exception:
+        logger.exception("Upstream embedding request failed")
         raise HTTPException(502,"Upstream embedding request failed") from None

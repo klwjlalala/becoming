@@ -318,6 +318,16 @@ def run_product_case(browser, base):
     finally:
         ctx.close()
 
+def wait_for_dom_condition(page, selector, predicate, description, timeout_ms=5000):
+    locator = page.locator(selector)
+    deadline = time.monotonic() + timeout_ms / 1000
+    while time.monotonic() < deadline:
+        if locator.evaluate(predicate):
+            return
+        page.wait_for_timeout(50)
+    raise AssertionError(f"Timed out waiting for {description}")
+
+
 def run_long_history_case(browser, base):
     ctx = browser.new_context(viewport={"width": 1280, "height": 875})
     page = ctx.new_page()
@@ -328,12 +338,9 @@ def run_long_history_case(browser, base):
     held_history = []
     held_images = []
     page.route("**/api/history", lambda route: held_history.append(route))
-    page.route("**/api/assets/scroll-test-image", lambda route: held_images.append(route))
-    at_bottom = """() => {
-        const h = document.getElementById('history');
-        return h.clientHeight > 0 && h.scrollHeight - h.clientHeight > 6000 &&
-            Math.abs(h.scrollHeight - h.clientHeight - h.scrollTop) <= 3;
-    }"""
+    page.route("**/api/assets/*", lambda route: held_images.append(route))
+    at_bottom = """(h) => h.clientHeight > 0 && h.scrollHeight - h.clientHeight > 6000 &&
+        Math.abs(h.scrollHeight - h.clientHeight - h.scrollTop) <= 3"""
     try:
         page.goto(base + "/?section=future", wait_until="domcontentloaded")
         expect(page.locator("#product-stage")).to_be_visible()
@@ -347,7 +354,7 @@ def run_long_history_case(browser, base):
         held_history.pop(0).continue_()
         page.unroute("**/api/history")
         expect(page.locator(".turn-group")).to_have_count(80)
-        page.wait_for_function(at_bottom)
+        wait_for_dom_condition(page, '#history', at_bottom, 'history to reach the bottom')
         for _ in range(50):
             if held_images:
                 break
@@ -358,19 +365,19 @@ def run_long_history_case(browser, base):
         held_images.pop(0).fulfill(status=200, content_type="image/svg+xml",
             body='<svg xmlns="http://www.w3.org/2000/svg" width="720" height="480"><rect width="720" height="480" fill="#dbeafe"/></svg>')
         expect(page.locator(".agent-image-card img")).to_be_visible()
-        page.wait_for_function("() => document.querySelector('.agent-image-card img').naturalHeight === 480")
-        page.wait_for_function(at_bottom)
+        wait_for_dom_condition(page, '.agent-image-card img', '(img) => img.complete && img.naturalHeight === 480', 'generated image dimensions')
+        wait_for_dom_condition(page, '#history', at_bottom, 'history to reach the bottom')
         # Explicit reading must not be overridden by a subsequent viewport
         # resize, and entering chat again must intentionally reset to latest.
         page.locator("#history").evaluate("(el) => el.scrollTop = 0")
-        page.wait_for_function("() => document.getElementById('history').scrollTop === 0")
+        wait_for_dom_condition(page, '#history', '(el) => el.scrollTop === 0', 'history to return to the top')
         page.set_viewport_size({"width": 1280, "height": 820})
         page.wait_for_timeout(150)
         assert page.locator("#history").evaluate("(el) => el.scrollTop") < 5
         page.locator("#chat-return").click()
         page.locator('[data-nav="now"]').click()
         page.locator("#global-chat-button").click()
-        page.wait_for_function(at_bottom)
+        wait_for_dom_condition(page, '#history', at_bottom, 'history to reach the bottom')
 
         # Loading earlier pages must keep the existing reading position,
         # rather than pushing the reader back to the newest response.
@@ -391,9 +398,9 @@ def run_long_history_case(browser, base):
         expect(page.locator("#product-stage")).to_be_visible()
         page.locator("#global-chat-button").click()
         expect(page.locator(".turn-group")).to_have_count(80)
-        page.wait_for_function(at_bottom)
+        wait_for_dom_condition(page, '#history', at_bottom, 'history to reach the bottom')
         page.set_viewport_size({"width": 390, "height": 844})
-        page.wait_for_function(at_bottom)
+        wait_for_dom_condition(page, '#history', at_bottom, 'history to reach the bottom')
         assert not errors, errors
         print("PASS: long history scroll and late layout", flush=True)
     finally:
@@ -741,11 +748,18 @@ def main():
                         # Seed real persisted turns via the Store, not synthetic
                         # DOM elements, to cover the normal API pagination path.
                         subprocess.run(["node", "--input-type=module", "-e", """
+                            import {randomUUID} from 'node:crypto';
                             import {Store} from './agent-runtime/store.mjs';
+                            import {AssetStore} from './agent-runtime/assets.mjs';
                             const store=new Store(process.argv[1]);
+                            const assets=new AssetStore(store,process.argv[1]+'.assets');
+                            const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/xj8AAAAASUVORK5CYII=','base64');
                             for(let i=0;i<95;i++){
-                                const blocks=i===94?[{type:'image',asset_id:'scroll-test-image',alt:'延迟加载图片'}]:[];
-                                store.append('长会话消息 '+i,('这是一条用于长会话滚动测试的回复。'.repeat(20)+'\\n\\n').repeat(3),[],'default',null,null,blocks);
+                                if(i===94){
+                                    const batchId=randomUUID(),asset=assets.save(png,'image/png',{batchId});
+                                    const blocks=[{type:'image',asset_id:asset.id,alt:'延迟加载图片'}];
+                                    store.append('长会话消息 '+i,('这是一条用于长会话滚动测试的回复。'.repeat(20)+'\\n\\n').repeat(3),[],'default',null,null,blocks,batchId);
+                                }else store.append('长会话消息 '+i,('这是一条用于长会话滚动测试的回复。'.repeat(20)+'\\n\\n').repeat(3),[]);
                             }
                             store.close();
                         """, env["BECOMING_LOCAL_DB"]], cwd=ROOT, check=True)

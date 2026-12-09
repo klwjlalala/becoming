@@ -49,3 +49,12 @@ Fifth live run (45950709911): memory passed; get_goal was answered from history 
 ## Functional acceptance achieved (2026-11-27)
 
 See [acceptance checkpoint and qualitative review](node-agent-acceptance-2026-11-27.md). The sixth real-model run passed all functional groups, all nine scenarios executed and all 30 longitudinal turns completed. Functional baseline accepted; remaining qualitative limitations are documented, not hidden. No automatic merge or new paid evaluation is triggered by this documentation-only checkpoint.
+
+
+## Data lifecycle and request contracts (2026-12-09)
+
+- Generated image assets are staged by a per-turn batch ID, then attached to the committed turn in the transcript database. Conversation deletion marks owned assets for deletion; startup recovery completes pending file cleanup. Legacy image references are backfilled to their owning turns before orphan cleanup.
+- Goal-to-life-compass dimension links are stored in the growth database beside `growth_items`, with a foreign key and `ON DELETE CASCADE`. On startup, legacy links are imported from the transcript database idempotently; orphaned links are reported and discarded, and the legacy table is dropped only after the import commits.
+- Background jobs use `pending`, `running`, `done`, `failed`, and `paused`. Jobs for disabled capabilities remain paused and resume when the capability is enabled. Unconfigured active job kinds fail startup rather than remaining indefinitely pending. Failed jobs are available from `GET /api/jobs/failed`; `POST /api/jobs/:id/retry` with an empty JSON object requests a retry.
+- `POST /api/learning`, `POST /api/practice`, and `POST /api/fragments` require a UUID `Idempotency-Key` header. Replaying the same key, operation, and JSON payload returns the original result; reusing the key for a different operation or payload returns HTTP 409. The client should reuse the same key while retrying an uncertain request.
+- Product API errors are classified at the HTTP boundary: malformed input 400, missing records 404, state/idempotency conflicts 409, oversized requests 413, and unexpected internal failures 500 with server-side error logging.

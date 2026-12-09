@@ -31,7 +31,10 @@ function toast(message){
   clearTimeout(toast.timer);toast.timer=setTimeout(()=>node.classList.remove('visible'),2600);
 }
 async function api(path,options={}){
-  const response=await fetch(path,{...options,headers:{...(options.body?{'Content-Type':'application/json'}:{}),...(options.headers||{})}});
+  const {idempotencyKey,...fetchOptions}=options;
+  const headers={...(fetchOptions.body?{'Content-Type':'application/json'}:{}),...(fetchOptions.headers||{})};
+  if(idempotencyKey)headers['Idempotency-Key']=idempotencyKey;
+  const response=await fetch(path,{...fetchOptions,headers});
   const data=await response.json().catch(()=>({}));
   if(!response.ok)throw new Error(data.error||'请求失败，请稍后重试');
   return data;
@@ -381,7 +384,8 @@ function emotionPaperText(){
 async function createLearning(event){
   event.preventDefault();const form=event.currentTarget,topic=form.querySelector('[name="topic"]').value.trim();if(!topic)return;
   const button=form.querySelector('button[type="submit"]');button.disabled=true;
-  try{const {record}=await api('/api/learning',{method:'POST',body:json({topic,intention:''})});state.learning.push(record);renderLearningDetail(record.id);}
+  const idempotencyKey=form.dataset.idempotencyKey||(form.dataset.idempotencyKey=crypto.randomUUID());
+  try{const {record}=await api('/api/learning',{method:'POST',body:json({topic,intention:''}),idempotencyKey});state.learning.push(record);renderLearningDetail(record.id);}
   catch(error){toast(error.message);}finally{button.disabled=false;}
 }
 async function loadLearning(){
@@ -580,7 +584,7 @@ async function finishPractice(save){
   if(p.running)endPractice();
   if(save&&p.completed>0){
     p.saving=true;if($('practice-save'))$('practice-save').disabled=true;if($('practice-cancel'))$('practice-cancel').disabled=true;
-    try{await api('/api/practice',{method:'POST',body:json({kind:practiceModes[p.mode].kind,title:practiceModes[p.mode].title,duration_seconds:p.duration,completed_seconds:p.completed,note:p.note||''})});toast('练习已记录');}
+    try{const idempotencyKey=p.idempotencyKey||(p.idempotencyKey=crypto.randomUUID());await api('/api/practice',{method:'POST',body:json({kind:practiceModes[p.mode].kind,title:practiceModes[p.mode].title,duration_seconds:p.duration,completed_seconds:p.completed,note:p.note||''}),idempotencyKey});toast('练习已记录');}
     catch(error){p.saving=false;if($('practice-save'))$('practice-save').disabled=false;if($('practice-cancel'))$('practice-cancel').disabled=false;toast(error.message);return;}
   }
   state.practice=null;stopAmbience();syncPracticeUI();$('practice-start')?.focus({preventScroll:true});

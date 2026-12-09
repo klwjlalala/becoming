@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {ValidationError,NotFoundError,ConflictError} from './errors.mjs';
 import {completeQuote,terms,SECRET} from './memory.mjs';
 import {SCHEMA,UPDATE_PROMPT,UNDERSTANDING_CONTEXT,DIMENSIONS,BASES,EVIDENCE_KINDS,RELATIONS,OPERATIONS,URGENT_CUES,CORRECTION_CUES,PERSONAL_CORRECTION_CUES,PERSONAL_QUERY_CUES,LISTEN_ONLY_CUES,THIRD_PARTY_ONLY_CUES,TRANSIENT_MOOD_CUES} from './understanding-policy.mjs';
 const SENSITIVE=/(?:身份证|护照号|银行卡号|信用卡号|诊断|确诊|抑郁|双相障碍|精神分裂|艾滋|HIV|性取向|同性恋|异性恋|宗教|信仰|政治立场|政治倾向|党员|民族|种族|性别认同|婚姻状况)/i;
@@ -10,7 +11,7 @@ const integer=Number.isSafeInteger;
 const safe=v=>!SECRET.test(v)&&!SENSITIVE.test(v);
 const immutable=['REINFORCE','DISPUTE','REJECT','EXPIRE'];
 const now=()=>new Date().toISOString();
-const check=(ok,reason)=>{if(!ok)throw Error(reason);};
+const check=(ok,reason)=>{if(!ok)throw new ValidationError(reason);};
 export function isUrgent(s){return has(s,URGENT_CUES)||(has(s,CORRECTION_CUES)&&has(s,PERSONAL_CORRECTION_CUES));}
 // Strict JSON reader rejects duplicate keys rather than accepting last-wins semantics.
 export function parseStrictJSON(raw){
@@ -86,7 +87,7 @@ export class PersonalUnderstanding{
   check(typeof id==='string'&&integer(version)&&['confirm','reject','revise','delete'].includes(action),'Invalid review');
   if(action==='revise')check(text(content,500)&&safe(content),'Invalid or sensitive revision');
   return this.store.transaction(()=>{
-   const old=this.current(id);check(old&&old.version===version&&['active','disputed'].includes(old.status),'Claim changed');
+   const old=this.current(id);if(!old)throw new NotFoundError('Claim not found');if(old.version!==version||!['active','disputed'].includes(old.status))throw new ConflictError('Claim changed');
    if(action==='delete'){this.db.prepare('DELETE FROM understanding_claims WHERE id=?').run(id);return null;}
    if(action==='revise'){
     // The edited text is a direct user statement, not a model-generated inference.

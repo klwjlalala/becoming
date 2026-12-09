@@ -106,7 +106,8 @@ test('capability loop enforces call and round limits',async()=>{
 });
 
 test('Agent integrates native capability calls and returns generated content blocks',async()=>{
-  const registry=new CapabilityRegistry();
+  const dir=mkdtempSync(join(tmpdir(),'becoming-agent-visual-'));
+  const store=new Store(':memory:'),assets=new AssetStore(store,dir),registry=new CapabilityRegistry();
   registry.register({
     name:'make_visual',
     description:'Create a simple visual artifact for the user.',
@@ -114,7 +115,10 @@ test('Agent integrates native capability calls and returns generated content blo
     keywords:['visual','图像','图表'],
     alwaysAvailable:true,
     parameters:{type:'object',properties:{label:{type:'string',minLength:1,maxLength:40}},required:['label'],additionalProperties:false},
-    handler:({label})=>({blocks:[{type:'image',asset_id:'asset-test',alt:label}]})
+    handler:({label},{assetBatchId})=>{
+      const asset=assets.save(png,'image/png',{batchId:assetBatchId});
+      return {blocks:[{type:'image',asset_id:asset.id,alt:label}]};
+    }
   });
   let call=0;
   const model={completeStructured:async()=>{
@@ -122,16 +126,18 @@ test('Agent integrates native capability calls and returns generated content blo
     if(call===1)return {text:'',tool_calls:[{id:'visual-1',type:'function',function:{name:'make_visual',arguments:'{"label":"测试图"}'}}]};
     return {text:'已经生成测试图。',tool_calls:[]};
   }};
-  const store=new Store(':memory:'),agent=new Agent(store,model,{capabilities:registry});
+  const agent=new Agent(store,model,{capabilities:registry,assetStore:assets});
   const turn=await agent.reply('请生成一个简单的视觉示例。');
   assert.equal(turn.assistant,'已经生成测试图。');
   assert.equal(turn.content_blocks.length,1);
-  assert.equal(turn.content_blocks[0].asset_id,'asset-test');
-  assert.equal(store.history(1)[0].content_blocks[0].asset_id,'asset-test','Generated content blocks must survive history reload');
+  const assetId=turn.content_blocks[0].asset_id;
+  assert.match(assetId,/^[0-9a-f-]{36}$/i);
+  assert.equal(store.history(1)[0].content_blocks[0].asset_id,assetId,'Generated content blocks must survive history reload');
   assert.equal(store.turn(turn.id).content_blocks[0].type,'image');
+  assert.ok(assets.read(assetId),'Generated image assets must be attached to the persisted turn');
   assert.equal(turn.event.capabilities[0].name,'make_visual');
   assert.equal(turn.event.capabilities[0].status,'completed');
-  store.close();
+  store.close();rmSync(dir,{recursive:true,force:true});
 });
 test('native growth tools preserve the existing user-confirmation boundary',async()=>{
   const store=new Store(':memory:'),growthStore=new GrowthStore(':memory:');
@@ -215,8 +221,8 @@ test('image_generate is discovered, executed and persisted across a SQLite resta
       assert.ok(messages.some(message=>message.role==='tool'&&message.tool_call_id==='image-call'),'The model did not receive the image tool result');
       return {text:'我已经生成并保存了这张辅助插画。',tool_calls:[]};
     }};
-    const agent=new Agent(store,model,{capabilities:registry});
-    const turn=await agent.reply('请为我在山顶远望城市时的感受生成一张辅助插画。');
+    const agent=new Agent(store,model,{capabilities:registry,assetStore:assets});
+    const turn=await agent.reply('请为我在山顶远望城市时的感受生成一张辅助插画。')
     assert.equal(turn.assistant,'我已经生成并保存了这张辅助插画。');
     assert.equal(imageCalls,1);
     assert.deepEqual(turn.event.capabilities.map(event=>event.name),['discover_capabilities','image_generate']);

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import {DatabaseSync} from 'node:sqlite';
 import {createServer as createHttpServer} from 'node:http';
 import {createServer as createNetServer} from 'node:net';
 import {mkdtempSync,rmSync} from 'node:fs';
@@ -91,6 +92,19 @@ test('Web shell serves one long conversation with streamed chat and idempotent r
     assert.equal((await fetch(base+'/api/history').then(r=>r.json())).turns.length,1);
     assert.equal((await fetch(base+'/api/status'+q).then(r=>r.json())).sessionInstruction.characters,2966);
     assert.equal((await fetch(base+'/api/status').then(r=>r.json())).sessionInstruction.active,false);
+    const db=new DatabaseSync(join(dir,'agent.sqlite3'));
+    const failedJobId=Number(db.prepare("INSERT INTO background_jobs(turn_id,kind,status,attempts,error) VALUES(?,?,'failed',3,?)").run(history.turns[0].id,'long_memory.extract','provider timeout').lastInsertRowid);
+    db.close();
+    const failedJobs=await fetch(base+'/api/jobs/failed').then(r=>r.json());
+    assert.equal(failedJobs.jobs[0].id,failedJobId);
+    const retryJob=await fetch(base+'/api/jobs/'+failedJobId+'/retry',{method:'POST',headers:{'content-type':'application/json','origin':base},body:'{}'});
+    assert.equal(retryJob.status,200);
+    const verifyDb=new DatabaseSync(join(dir,'agent.sqlite3'));
+    const retriedJob=verifyDb.prepare('SELECT status,attempts,error FROM background_jobs WHERE id=?').get(failedJobId);
+    verifyDb.close();
+    assert.equal(retriedJob.status,'paused','Manual retries remain paused while their capability is disabled');
+    assert.equal(retriedJob.attempts,0);
+    assert.equal(retriedJob.error,'Feature disabled');
     assert.equal((await fetch(base+'/api/meaning-explorations').then(r=>r.json())).explorations[0].turn_count,1);
     assert.equal((await fetch(base+'/api/requests/'+start.request_id).then(r=>r.json())).turn,null);
     assert.equal((await fetch(base+'/api/history?exploration=unknown')).status,404);
