@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import {DatabaseSync} from 'node:sqlite';
 import {randomUUID} from 'node:crypto';
 import {createServer as createHttpServer} from 'node:http';
 import {createServer as createNetServer} from 'node:net';
@@ -121,6 +122,15 @@ test('three-space product APIs persist goals, learning, practice and past record
 
     result=await jsonRequest(base,'/api/learning','POST',{topic:''});
     assert.equal(result.response.status,400);
+    const invalidJson=await fetch(base+'/api/learning',{method:'POST',headers:{origin:base,'content-type':'application/json','idempotency-key':randomUUID()},body:'{'});
+    assert.equal(invalidJson.status,400,'Malformed JSON is a client error');
+    const failureDb=new DatabaseSync(join(dir,'agent.sqlite3'));
+    failureDb.exec("CREATE TRIGGER fail_learning_insert BEFORE INSERT ON learning_records BEGIN SELECT RAISE(FAIL,'simulated database write failure'); END;");
+    failureDb.close();
+    const databaseFailure=await jsonRequest(base,'/api/learning','POST',{topic:'触发数据库写入失败'});
+    assert.equal(databaseFailure.response.status,500,'Unexpected database failures must not be mislabeled as bad input');
+    assert.equal(databaseFailure.data.error,'Unable to create learning record');
+    const cleanupDb=new DatabaseSync(join(dir,'agent.sqlite3'));cleanupDb.exec('DROP TRIGGER fail_learning_insert');cleanupDb.close();
 
     const practicePayload={kind:'meditation',title:'呼吸觉察',duration_seconds:180,completed_seconds:165},practiceKey=randomUUID();
     result=await jsonRequest(base,'/api/practice','POST',practicePayload,practiceKey);
