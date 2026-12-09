@@ -9,7 +9,7 @@ const TOOLS=new Map(Object.entries({list_goals:[[],['offset']],get_goal:[['goal_
 const READ=new Set(['list_goals','get_goal']);
 const STATUSES={goal:['exploring','active','paused','completed','abandoned'],action:['pending','done','skipped'],reflection:[]};
 const obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
-const check=(ok,msg)=>{if(!ok)throw Error(msg);};
+const check=(ok,msg)=>{if(!ok)throw new ValidationError(msg);};
 const dump=x=>JSON.stringify(x,null,2);
 export function validate(tool,args){
  check(TOOLS.has(tool)&&obj(args),'Unknown tool or invalid arguments');
