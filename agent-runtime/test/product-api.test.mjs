@@ -9,6 +9,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 import {Store} from '../store.mjs';
+import {GrowthStore} from '../growth.mjs';
 
 async function freePort(){
   const server=createNetServer();
@@ -171,6 +172,9 @@ test('three-space product APIs persist goals, learning, practice and past record
     assert.equal((await jsonRequest(base,'/api/history')).data.turns.length,0);
     assert.equal((await jsonRequest(base,'/api/history?scene='+encodeURIComponent(goalScene))).response.status,200);
     assert.equal((await jsonRequest(base,'/api/learning')).data.records.length,1);
+    assert.equal((await jsonRequest(base,'/api/goals/'+goal.id+'/dimension','PUT',{dimension_id:2})).response.status,200);
+    assert.equal((await jsonRequest(base,'/api/goals/items/'+goal.id,'DELETE')).response.status,200);
+    assert.deepEqual((await jsonRequest(base,'/api/life-compass')).data.links,[],'Deleting a goal must cascade its dimension link');
   }finally{
     child.kill('SIGTERM');
     await delay(100);
@@ -238,20 +242,39 @@ test('typed review and goal conclusion snapshots validate provenance and survive
   store.close();
 });
 
-test('life compass persists editable qualitative dimensions and links without filling unknown values',()=>{
-  const dir=mkdtempSync(join(tmpdir(),'becoming-compass-')),path=join(dir,'agent.sqlite3');
+test('life compass dimensions stay in the transcript store while goal links are owned by the growth store',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'becoming-compass-')),path=join(dir,'agent.sqlite3'),growthPath=join(dir,'growth.sqlite3');
+  let first=new Store(path),growth=new GrowthStore(growthPath);
   try{
-    const first=new Store(path);
     const original=first.lifeCompass();
     const dimensions=original.dimensions.map((d,i)=>i===2?{...d,name:'休息与健康',aspiration:'较多',current:null,note:'我希望拥有恢复的时间'}:d);
-    first.updateLifeCompass({dimensions});first.setGoalDimension(100,3);
+    first.updateLifeCompass({dimensions});
+    const goalId=Number(growth.db.prepare("INSERT INTO growth_items(kind,text,status) VALUES('goal','测试目标','active')").run().lastInsertRowid);
+    growth.setGoalDimension(goalId,3);
     assert.throws(()=>first.updateLifeCompass({dimensions:dimensions.map(d=>({...d,name:'重复'}))}));
-    assert.throws(()=>first.setGoalDimension(100,0));
-    first.close();
-    const reopened=new Store(path);
-    assert.deepEqual(reopened.lifeCompass().dimensions,dimensions);
-    assert.deepEqual(reopened.lifeCompass().links.map(x=>({...x})),[{goal_id:100,dimension_id:3}]);
-    reopened.setGoalDimension(100,null);assert.deepEqual(reopened.lifeCompass().links,[]);
-    reopened.close();
-  }finally{rmSync(dir,{recursive:true,force:true});}
+    assert.throws(()=>growth.setGoalDimension(goalId,0));
+    first.close();growth.close();
+    first=new Store(path);growth=new GrowthStore(growthPath);
+    assert.deepEqual(first.lifeCompass().dimensions,dimensions);
+    assert.deepEqual(growth.goalDimensions().map(row=>({...row})),[{goal_id:goalId,dimension_id:3}]);
+    growth.setGoalDimension(goalId,null);assert.deepEqual(growth.goalDimensions(),[]);
+  }finally{try{first.close();}catch{}try{growth.close();}catch{}rmSync(dir,{recursive:true,force:true});}
+});
+
+test('legacy goal dimension links migrate idempotently and cascade with goal deletion',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'becoming-compass-migration-')),path=join(dir,'agent.sqlite3'),growthPath=join(dir,'growth.sqlite3');
+  const store=new Store(path),growth=new GrowthStore(growthPath);
+  try{
+    const goalId=Number(growth.db.prepare("INSERT INTO growth_items(kind,text,status) VALUES('goal','旧目标','active')").run().lastInsertRowid);
+    store.db.exec('CREATE TABLE goal_dimensions(goal_id INTEGER PRIMARY KEY,dimension_id INTEGER NOT NULL CHECK(dimension_id BETWEEN 1 AND 5))');
+    store.db.prepare('INSERT INTO goal_dimensions(goal_id,dimension_id) VALUES(?,?)').run(goalId,4);
+    store.db.prepare('INSERT INTO goal_dimensions(goal_id,dimension_id) VALUES(?,?)').run(999999,2);
+    const migration=growth.importGoalDimensions(store.legacyGoalDimensions());
+    assert.deepEqual(migration,{migrated:1,orphaned:[999999]});
+    assert.deepEqual(growth.goalDimensions().map(row=>({...row})),[{goal_id:goalId,dimension_id:4}]);
+    store.dropLegacyGoalDimensions();
+    const preview=growth.prepare('delete_item',{id:goalId});growth.apply(preview);
+    assert.deepEqual(growth.goalDimensions(),[],'Foreign-key cascade must remove the link with its goal');
+    assert.deepEqual(store.legacyGoalDimensions(),[]);
+  }finally{store.close();growth.close();rmSync(dir,{recursive:true,force:true});}
 });
