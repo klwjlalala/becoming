@@ -280,7 +280,7 @@ export class Store {
     return {...this.db.prepare('SELECT * FROM learning_records WHERE id=?').get(id)};
   }
   deleteLearningRecord(id){
-    if(typeof id!=='string'||!id)throw Error('Invalid learning record ID');
+    if(typeof id!=='string'||!id)throw new ValidationError('Invalid learning record ID');
     return this.db.prepare('DELETE FROM learning_records WHERE id=?').run(id).changes>0;
   }
   createPracticeRecord(input,requestId=null){
@@ -316,7 +316,7 @@ export class Store {
     return record;
   }
   createGoalConclusion(input,goal){
-    if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).length!==1||typeof input.text!=='string'||!input.text.trim()||input.text.trim().length>2000||!goal||!['completed','abandoned'].includes(goal.status))throw Error('Invalid goal conclusion');
+    if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).length!==1||typeof input.text!=='string'||!input.text.trim()||input.text.trim().length>2000||!goal||!['completed','abandoned'].includes(goal.status))throw new ValidationError('Invalid goal conclusion');
     return this.insertPersonalRecord({text:input.text.trim(),record_kind:'goal_closure',title:(goal.status==='completed'?'已实现 · ':'已放下 · ')+goal.text});
   }
   fragments(){
@@ -342,7 +342,7 @@ export class Store {
     if(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='goal_dimensions'").get())this.db.exec('DROP TABLE goal_dimensions');
   }
   updateLifeCompass(input){
-    if(!input||Object.keys(input).length!==1||!Array.isArray(input.dimensions)||input.dimensions.length!==5)throw new ValidationError('Invalid compass');
+    if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).length!==1||!Array.isArray(input.dimensions)||input.dimensions.length!==5)throw new ValidationError('Invalid compass');
     const allowed=[null,'少量','适中','较多','重心'];
     const dimensions=input.dimensions.map((d,i)=>{
       if(!d||Object.keys(d).some(k=>!['id','name','aspiration','current','note'].includes(k))||d.id!==i+1||typeof d.name!=='string'||!d.name.trim()||d.name.trim().length>24||!allowed.includes(d.aspiration)||!allowed.includes(d.current)||typeof d.note!=='string'||d.note.length>1000)throw new ValidationError('Invalid compass dimension');

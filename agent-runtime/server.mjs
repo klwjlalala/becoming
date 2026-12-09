@@ -70,19 +70,19 @@ createServer(async(req,res)=>{
     if(req.method==='GET')return json(res,200,{explorations:store.meaningExplorations()});
     if(req.method==='POST'){
       if(req.headers.origin!=='http://'+host||!req.headers['content-type']?.startsWith('application/json'))return json(res,403,{error:'Invalid request origin'});
-      try{await body(req);return json(res,201,{exploration:store.createMeaningExploration()});}catch{return json(res,400,{error:'Unable to create exploration'});}
+      try{await body(req);return json(res,201,{exploration:store.createMeaningExploration()});}catch(error){return apiFailure(res,error,'Unable to create exploration');}
     }
   }
   const validWorkspace=scene=>{
     if(typeof scene!=='string')return false;
-    if(/^goal:[1-9]\d{0,9}$/.test(scene)){try{growth.store.goal(Number(scene.slice(5)));return true;}catch{return false;}}
+    if(/^goal:[1-9]\d{0,9}$/.test(scene)){try{growth.store.goal(Number(scene.slice(5)));return true;}catch(error){if(error instanceof NotFoundError)return false;throw error;}}
     if(/^learning:[0-9a-f-]{36}$/.test(scene))return !!store.db.prepare('SELECT 1 FROM learning_records WHERE id=?').get(scene.slice(9));
     return /^(?:review:[0-9a-f-]{36}|self:[a-z-]{1,40})$/.test(scene);
   };
   if(p==='/api/workspace-conversations'&&req.method==='POST'){
     if(req.headers.origin!=='http://'+host||!req.headers['content-type']?.startsWith('application/json'))return json(res,403,{error:'Invalid request origin'});
     try{const {scene}=await body(req);if(!validWorkspace(scene))return json(res,404,{error:'Workspace not found'});return json(res,200,{conversation_id:store.ensureWorkspaceConversation(scene)});}
-    catch{return json(res,400,{error:'Invalid workspace'});}
+    catch(error){return apiFailure(res,error,'Unable to open workspace');}
   }
   const exploration=url.searchParams.get('exploration'),scene=url.searchParams.get('scene');
   if(exploration&&scene)return json(res,400,{error:'Conflicting conversation scope'});
@@ -96,12 +96,12 @@ createServer(async(req,res)=>{
       const raw=url.searchParams.get('before'),before=raw===null?null:Number(raw);
       if(raw!==null&&!/^\d+$/.test(raw))return json(res,400,{error:'Invalid history cursor'});
       return json(res,200,{...store.historyPage(80,conversationId,before),pending_growth:growth.getPending(conversationId)});
-    }catch{return json(res,400,{error:'Unable to load history'});}
+    }catch(error){return apiFailure(res,error,'Unable to load history');}
   }
   if(req.method==='GET'&&p==='/api/search'){
     const q=url.searchParams.get('q')||'',from=url.searchParams.get('from')||null,to=url.searchParams.get('to')||null;
     if(!q.trim()||q.length>120|| (from&&!/^\d{4}-\d{2}-\d{2}$/.test(from)) || (to&&!/^\d{4}-\d{2}-\d{2}$/.test(to)))return json(res,400,{error:'Invalid search query'});
-    try{return json(res,200,{results:store.search(q,{from,to,limit:50,conversationId})});}catch{return json(res,400,{error:'Unable to search history'});}
+    try{return json(res,200,{results:store.search(q,{from,to,limit:50,conversationId})});}catch(error){return apiFailure(res,error,'Unable to search history');}
   }
   if(req.method==='GET'&&p.startsWith('/api/requests/')){
     const id=p.slice('/api/requests/'.length);
