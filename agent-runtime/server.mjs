@@ -11,6 +11,7 @@ import {GrowthStore,GrowthTools} from './growth.mjs';
 import {CapabilityRegistry} from './capabilities/registry.mjs';
 import {AssetStore} from './assets.mjs';
 import {registerDefaultCapabilities} from './capabilities/defaults.mjs';
+import {ValidationError,NotFoundError,ConflictError,RequestTooLargeError} from './errors.mjs';
 const port=Number(process.env.BECOMING_LOCAL_PORT||4310);
 const host='127.0.0.1:'+port;
 const path=resolve(process.env.BECOMING_LOCAL_DB||'data/agent-local.sqlite3');
@@ -38,10 +39,18 @@ const worker=new BackgroundWorker(store,jobHandlers,{disabledKinds:disabledJobKi
 setInterval(()=>{worker.tick().catch(()=>console.error('Background worker tick failed'));},1000).unref();
 const assets=new Map([['/',['text/html; charset=utf-8','index.html']],['/app.js',['text/javascript; charset=utf-8','app.js']],['/product.js',['text/javascript; charset=utf-8','product.js']],['/style.css',['text/css; charset=utf-8','style.css']]]);
 function json(res,status,body){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(body));}
+function apiFailure(res,error,fallback){
+  if(error instanceof RequestTooLargeError)return json(res,413,{error:error.message});
+  if(error instanceof ValidationError)return json(res,400,{error:error.message});
+  if(error instanceof NotFoundError)return json(res,404,{error:error.message});
+  if(error instanceof ConflictError)return json(res,409,{error:error.message});
+  console.error('[api] '+fallback,error);
+  return json(res,500,{error:fallback});
+}
 function event(res,name,data){if(!res.destroyed&&!res.writableEnded)res.write('event: '+name+'\ndata: '+JSON.stringify(data)+'\n\n');}
 async function body(req){
-  let data='';for await(const chunk of req){data+=chunk;if(Buffer.byteLength(data)>100000)throw Error('Request too large');}
-  return JSON.parse(data);
+  let data='';for await(const chunk of req){data+=chunk;if(Buffer.byteLength(data)>100000)throw new RequestTooLargeError();}
+  try{return JSON.parse(data);}catch{throw new ValidationError('Invalid JSON body');}
 }
 createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');
@@ -142,38 +151,37 @@ createServer(async(req,res)=>{
   if(req.method==='PUT'&&p==='/api/life-compass'){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
     try{store.updateLifeCompass(await body(req));return json(res,200,compassPayload());}
-    catch{return json(res,400,{error:'Invalid compass dimensions'});}
+    catch(error){return apiFailure(res,error,'Unable to update life compass');}
   }
   const goalDimensionMatch=p.match(/^\/api\/goals\/(\d+)\/dimension$/);
   if(req.method==='PUT'&&goalDimensionMatch){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
     try{
       const id=Number(goalDimensionMatch[1]),input=await body(req);
-      growth.store.goal(id);
-      if(!input||Object.keys(input).length!==1||!Object.hasOwn(input,'dimension_id'))throw Error('Invalid goal dimension');
+      if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).length!==1||!Object.hasOwn(input,'dimension_id'))throw new ValidationError('Invalid goal dimension');
       growth.store.setGoalDimension(id,input.dimension_id);
       return json(res,200,compassPayload());
-    }catch{return json(res,400,{error:'Invalid goal or dimension'});}
+    }catch(error){return apiFailure(res,error,'Unable to update goal dimension');}
   }
   if(req.method==='GET'&&p==='/api/goals'){
     try{return json(res,200,{goals:growth.store.read('list_goals',{offset:0}).items});}
-    catch{return json(res,500,{error:'Unable to load goals'});}
+    catch(error){return apiFailure(res,error,'Unable to load goals');}
   }
   const goalMatch=p.match(/^\/api\/goals\/(\d+)$/);
   if(req.method==='GET'&&goalMatch){
     try{const page=growth.store.read('get_goal',{goal_id:Number(goalMatch[1]),offset:0});return json(res,200,{goal:page.goal,items:page.items,next_offset:page.next_offset});}
-    catch{return json(res,404,{error:'Goal not found'});}
+    catch(error){return apiFailure(res,error,'Unable to load goal');}
   }
   if(req.method==='POST'&&p==='/api/goals'){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
     try{const input=await body(req),result=growth.store.apply(growth.store.prepare('create_goal',{text:input.text,...(Object.hasOwn(input,'motivation')?{motivation:input.motivation}:{})}));return json(res,201,{goal:result.record});}
-    catch{return json(res,400,{error:'Unable to create goal'});}
+    catch(error){return apiFailure(res,error,'Unable to create goal');}
   }
   const goalConclusionMatch=p.match(/^\/api\/goals\/(\d+)\/conclusion$/);
   if(req.method==='POST'&&goalConclusionMatch){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
     try{const input=await body(req),goal=growth.store.goal(Number(goalConclusionMatch[1]));return json(res,201,{record:store.createGoalConclusion(input,goal)});}
-    catch{return json(res,400,{error:'Only a completed or released goal can receive a conclusion'});}
+    catch(error){return apiFailure(res,error,'Unable to save goal conclusion');}
   }
   const goalChildMatch=p.match(/^\/api\/goals\/(\d+)\/(actions|reflections)$/);
   if(req.method==='POST'&&goalChildMatch){
@@ -182,7 +190,7 @@ createServer(async(req,res)=>{
       const input=await body(req),tool=goalChildMatch[2]==='actions'?'create_action':'record_reflection';
       const result=growth.store.apply(growth.store.prepare(tool,{goal_id:Number(goalChildMatch[1]),text:input.text}));
       return json(res,201,{record:result.record});
-    }catch{return json(res,400,{error:'Unable to add goal record'});}
+    }catch(error){return apiFailure(res,error,'Unable to add goal record');}
   }
   const goalItemMatch=p.match(/^\/api\/goals\/items\/(\d+)$/);
   if(req.method==='PATCH'&&goalItemMatch){
@@ -194,57 +202,70 @@ createServer(async(req,res)=>{
       if(Object.hasOwn(input,'motivation'))args.motivation=input.motivation;
       const result=growth.store.apply(growth.store.prepare('update_item',args));
       return json(res,200,{record:result.record});
-    }catch{return json(res,400,{error:'Unable to update goal record'});}
+    }catch(error){return apiFailure(res,error,'Unable to update goal record');}
   }
   if(req.method==='DELETE'&&goalItemMatch){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
     try{const result=growth.store.apply(growth.store.prepare('delete_item',{id:Number(goalItemMatch[1])}));return json(res,200,result);}
-    catch{return json(res,404,{error:'Goal record not found'});}
+    catch(error){return apiFailure(res,error,'Unable to delete goal record');}
   }
   if(req.method==='GET'&&p==='/api/learning'){
     try{return json(res,200,{records:store.learningRecords(100)});}
-    catch{return json(res,500,{error:'Unable to load learning records'});}
+    catch(error){return apiFailure(res,error,'Unable to load learning records');}
   }
   if(req.method==='POST'&&p==='/api/learning'){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
-    try{return json(res,201,{record:store.createLearningRecord(await body(req))});}
-    catch{return json(res,400,{error:'Unable to create learning record'});}
+    try{
+      const input=await body(req),key=req.headers['idempotency-key'];
+      if(typeof key!=='string')throw new ValidationError('Idempotency-Key header is required');
+      return json(res,201,{record:store.createLearningRecord(input,key)});
+    }catch(error){return apiFailure(res,error,'Unable to create learning record');}
   }
   const learningMatch=p.match(/^\/api\/learning\/([0-9a-f-]{36})$/i);
   if(req.method==='PATCH'&&learningMatch){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
     try{return json(res,200,{record:store.updateLearningRecord(learningMatch[1],await body(req))});}
-    catch{return json(res,400,{error:'Unable to update learning record'});}
+    catch(error){return apiFailure(res,error,'Unable to update learning record');}
   }
   if(req.method==='DELETE'&&learningMatch){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
     try{return store.deleteLearningRecord(learningMatch[1])?json(res,200,{deleted:true}):json(res,404,{error:'Learning record not found'});}
-    catch{return json(res,400,{error:'Unable to delete learning record'});}
+    catch(error){return apiFailure(res,error,'Unable to delete learning record');}
   }
   if(req.method==='GET'&&p==='/api/practice'){
     try{return json(res,200,{records:store.practiceRecords(100)});}
-    catch{return json(res,500,{error:'Unable to load practice records'});}
+    catch(error){return apiFailure(res,error,'Unable to load practice records');}
   }
   if(req.method==='POST'&&p==='/api/practice'){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
-    try{return json(res,201,{record:store.createPracticeRecord(await body(req))});}
-    catch{return json(res,400,{error:'Unable to save practice record'});}
+    try{
+      const input=await body(req),key=req.headers['idempotency-key'];
+      if(typeof key!=='string')throw new ValidationError('Idempotency-Key header is required');
+      return json(res,201,{record:store.createPracticeRecord(input,key)});
+    }catch(error){return apiFailure(res,error,'Unable to save practice record');}
   }
-  if(req.method==='GET'&&p==='/api/fragments')return json(res,200,{records:store.fragments()});
+  if(req.method==='GET'&&p==='/api/fragments'){
+    try{return json(res,200,{records:store.fragments()});}
+    catch(error){return apiFailure(res,error,'Unable to load fragments');}
+  }
   if(req.method==='POST'&&p==='/api/fragments'){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
-    try{return json(res,201,{record:store.createFragment(await body(req))});}
-    catch{return json(res,400,{error:'Unable to save fragment'});}
+    try{
+      const input=await body(req),key=req.headers['idempotency-key'];
+      if(typeof key!=='string')throw new ValidationError('Idempotency-Key header is required');
+      return json(res,201,{record:store.createFragment(input,key)});
+    }catch(error){return apiFailure(res,error,'Unable to save fragment');}
   }
   const fragmentMatch=p.match(/^\/api\/fragments\/([0-9a-f-]{36})$/i);
   if(req.method==='PATCH'&&fragmentMatch){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
     try{return json(res,200,{record:store.updateFragment(fragmentMatch[1],await body(req))});}
-    catch{return json(res,400,{error:'Unable to update fragment'});}
+    catch(error){return apiFailure(res,error,'Unable to update fragment');}
   }
   if(req.method==='DELETE'&&fragmentMatch){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
-    return store.deleteFragment(fragmentMatch[1])?json(res,200,{deleted:true}):json(res,404,{error:'Fragment not found'});
+    try{return store.deleteFragment(fragmentMatch[1])?json(res,200,{deleted:true}):json(res,404,{error:'Fragment not found'});}
+    catch(error){return apiFailure(res,error,'Unable to delete fragment');}
   }
   if(req.method==='GET'&&p==='/api/past'){
     try{
