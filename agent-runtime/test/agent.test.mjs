@@ -142,3 +142,12 @@ test('disabled background capabilities pause queued jobs without consuming retri
     assert.deepEqual(store.jobs(turn.id).map(job=>job.status),['done','done']);
   }finally{store.close();}
 });
+
+
+test('background worker fails fast when a queued job kind has no declared handler state',()=>{
+  const store=new Store(':memory:');
+  try{
+    store.append('test','queued',['unknown.capability']);
+    assert.throws(()=>new BackgroundWorker(store,{}),/no enabled or disabled handler configuration/i);
+  }finally{store.close();}
+});

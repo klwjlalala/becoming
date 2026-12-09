@@ -107,7 +107,7 @@ createServer(async(req,res)=>{
     let payload;
     try{payload=await body(req);}catch{return json(res,400,{error:'Invalid retry request'});}
     if(!payload||typeof payload!=='object'||Array.isArray(payload)||Object.keys(payload).length)return json(res,400,{error:'Invalid retry request'});
-    try{return store.retryJob(id,worker.enabledKinds)?json(res,200,{retried:true}):json(res,409,{error:'Job is not failed or does not exist'});}
+    try{return store.retryJob(id,worker.enabledKinds,worker.disabledKinds)?json(res,200,{retried:true}):json(res,409,{error:'Job is not failed or does not exist'});}
     catch{return json(res,500,{error:'Unable to retry background job'});}
   }
   if(req.method==='GET'&&p==='/api/model-status'){

@@ -267,8 +267,8 @@ export class Agent{
         if(typeof answer!=='string'||!answer.trim())throw Error('Invalid model response');
         const kinds=[];if(!instructionUpdate&&this.memory)kinds.push('long_memory.extract');if(!instructionUpdate&&this.understanding)kinds.push({kind:'personal_understanding.process',priority:isUrgent(text)?10:0});
         if(this.memory&&EXPLICIT.test(text))answer=answer.trim()+'\n\n这条记忆已进入后台整理队列，当前尚未确认写入完成。';
+        this.assetStore?.cleanupKnownUntrackedFiles();
         turn=this.store.append(text,answer.trim(),kinds,conversationId,requestId,instructionUpdate?{content:instructionUpdate}:null,contentBlocks,assetBatchId);
-        this.assetStore?.discardBatch(assetBatchId);
       }catch(error){
         this.growth?.cancel(conversationId);
         if(this.assetStore){
@@ -290,7 +290,9 @@ export class BackgroundWorker{
     if(!Array.isArray(disabledKinds)||disabledKinds.some(kind=>typeof kind!=='string'||!kind))throw Error('Invalid disabled job kinds');
     const enabledKinds=Object.keys(handlers),disabled=[...new Set(disabledKinds)];
     if(enabledKinds.some(kind=>disabled.includes(kind)))throw Error('A background job kind cannot be both enabled and disabled');
-    this.store=store;this.handlers=handlers;this.enabledKinds=enabledKinds;this.active=false;
+    const configured=new Set([...enabledKinds,...disabled]),unsupported=store.activeJobKinds().filter(kind=>!configured.has(kind));
+    if(unsupported.length)throw Error('Background jobs have no enabled or disabled handler configuration: '+unsupported.join(', '));
+    this.store=store;this.handlers=handlers;this.enabledKinds=enabledKinds;this.disabledKinds=disabled;this.active=false;
     this.store.resumeJobs(enabledKinds);
     this.store.pauseJobs(disabled);
   }

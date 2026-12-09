@@ -189,6 +189,7 @@ export class Store {
   turn(id){return withBlocks(this.db.prepare('SELECT id,user,assistant,assistant_blocks,created_at,conversation_id FROM turns WHERE id=?').get(id));}
   jobs(turnId){return turnId?this.db.prepare('SELECT * FROM background_jobs WHERE turn_id=? ORDER BY id').all(turnId):this.db.prepare('SELECT * FROM background_jobs ORDER BY id DESC LIMIT 200').all();}
   failedJobs(){return this.db.prepare("SELECT id,turn_id,kind,attempts,error FROM background_jobs WHERE status='failed' ORDER BY id DESC LIMIT 100").all();}
+  activeJobKinds(){return this.db.prepare("SELECT DISTINCT kind FROM background_jobs WHERE status IN ('pending','running','paused') ORDER BY kind").all().map(row=>row.kind);}
   pauseJobs(kinds){
     if(!Array.isArray(kinds)||kinds.some(kind=>typeof kind!=='string'||!kind))throw Error('Invalid job kinds');
     const values=[...new Set(kinds)];if(!values.length)return 0;
@@ -199,15 +200,19 @@ export class Store {
     const values=[...new Set(kinds)];if(!values.length)return 0;
     return this.db.prepare("UPDATE background_jobs SET status='pending',error=NULL WHERE status='paused' AND kind IN ("+values.map(()=>'?').join(',')+")").run(...values).changes;
   }
-  retryJob(id,availableKinds=null){
+  retryJob(id,enabledKinds=null,disabledKinds=[]){
     if(!Number.isSafeInteger(id)||id<1)throw Error('Invalid job ID');
-    if(availableKinds!==null&&(!Array.isArray(availableKinds)||availableKinds.some(kind=>typeof kind!=='string'||!kind)))throw Error('Invalid available job kinds');
+    if(enabledKinds!==null&&(!Array.isArray(enabledKinds)||enabledKinds.some(kind=>typeof kind!=='string'||!kind)))throw Error('Invalid enabled job kinds');
+    if(!Array.isArray(disabledKinds)||disabledKinds.some(kind=>typeof kind!=='string'||!kind))throw Error('Invalid disabled job kinds');
+    const enabled=new Set(enabledKinds||[]),disabled=new Set(disabledKinds);
+    if([...enabled].some(kind=>disabled.has(kind)))throw Error('A background job kind cannot be both enabled and disabled');
     return this.transaction(()=>{
       const job=this.db.prepare("SELECT kind FROM background_jobs WHERE id=? AND status='failed'").get(id);
       if(!job)return false;
-      const enabled=availableKinds===null||availableKinds.includes(job.kind);
-      const status=enabled?'pending':'paused',error=enabled?null:'Feature disabled';
-      return this.db.prepare('UPDATE background_jobs SET status=?,attempts=0,error=? WHERE id=? AND status=\'failed\'').run(status,error,id).changes===1;
+      if(enabledKinds!==null&&!enabled.has(job.kind)&&!disabled.has(job.kind))return false;
+      const ready=enabledKinds===null||enabled.has(job.kind);
+      const status=ready?'pending':'paused',error=ready?null:'Feature disabled';
+      return this.db.prepare("UPDATE background_jobs SET status=?,attempts=0,error=? WHERE id=? AND status='failed'").run(status,error,id).changes===1;
     });
   }
   claim(availableKinds=null){
