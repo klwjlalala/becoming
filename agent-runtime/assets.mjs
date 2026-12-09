@@ -11,7 +11,7 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export class AssetStore{
   constructor(store,directory){
-    this.store=store;this.directory=resolve(directory);mkdirSync(this.directory,{recursive:true,mode:0o700});
+    this.store=store;this.directory=resolve(directory);this.untrackedFiles=new Set();mkdirSync(this.directory,{recursive:true,mode:0o700});
     const columns=new Set(this.store.db.prepare('PRAGMA table_info(assets)').all().map(column=>column.name));
     for(const name of ['id','file_name','mime_type','size_bytes','created_at','turn_id','batch_id','pending_delete'])if(!columns.has(name))throw Error('Asset database schema is not initialized: '+name);
     this.store.db.prepare('UPDATE assets SET pending_delete=1,batch_id=NULL WHERE turn_id IS NULL AND pending_delete=0').run();
@@ -23,12 +23,13 @@ export class AssetStore{
     if(typeof batchId!=='string'||!UUID.test(batchId))throw Error('A valid asset batch ID is required');
     const type=TYPES[mimeType];if(!type||!type.valid(buffer))throw Error('Unsupported or invalid image format');
     const id=randomUUID(),fileName=id+'.'+type.extension,path=join(this.directory,fileName),createdAt=new Date().toISOString();
-    writeFileSync(path,buffer,{flag:'wx',mode:0o600});
+    writeFileSync(path,buffer,{flag:'wx',mode:0o600});this.untrackedFiles.add(fileName);
     try{
       this.store.db.prepare('INSERT INTO assets(id,file_name,mime_type,size_bytes,created_at,batch_id) VALUES(?,?,?,?,?,?)').run(id,fileName,mimeType,buffer.length,createdAt,batchId);
+      this.untrackedFiles.delete(fileName);
       return {id,mime_type:mimeType,size_bytes:buffer.length,created_at:createdAt};
     }catch(error){
-      try{unlinkSync(path);}catch(cleanupError){if(cleanupError.code!=='ENOENT')throw new AggregateError([error,cleanupError],'Asset metadata creation and file cleanup both failed');}
+      try{unlinkSync(path);this.untrackedFiles.delete(fileName);}catch(cleanupError){if(cleanupError.code==='ENOENT')this.untrackedFiles.delete(fileName);else throw new AggregateError([error,cleanupError],'Asset metadata creation and file cleanup both failed');}
       throw error;
     }
   }
@@ -50,8 +51,15 @@ export class AssetStore{
     if(typeof batchId!=='string'||!UUID.test(batchId))throw Error('Invalid asset batch ID');
     this.store.db.prepare('UPDATE assets SET pending_delete=1,batch_id=NULL WHERE batch_id=? AND turn_id IS NULL AND pending_delete=0').run(batchId);
     const removed=this.cleanupPendingDeletes();
-    this.cleanupUntrackedFiles();
+    this.cleanupKnownUntrackedFiles();
     return removed;
+  }
+  cleanupKnownUntrackedFiles(){
+    for(const fileName of this.untrackedFiles){
+      if(this.store.db.prepare('SELECT 1 FROM assets WHERE file_name=?').get(fileName)){this.untrackedFiles.delete(fileName);continue;}
+      try{unlinkSync(join(this.directory,fileName));}catch(error){if(error.code!=='ENOENT')throw error;}
+      this.untrackedFiles.delete(fileName);
+    }
   }
   cleanupPendingDeletes(){
     const rows=this.store.db.prepare('SELECT id,file_name,mime_type FROM assets WHERE pending_delete=1 ORDER BY id').all();

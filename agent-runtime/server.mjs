@@ -104,6 +104,9 @@ createServer(async(req,res)=>{
   if(req.method==='POST'&&retryJobMatch){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
     const id=Number(retryJobMatch[1]);if(!Number.isSafeInteger(id)||id<1)return json(res,400,{error:'Invalid job ID'});
+    let payload;
+    try{payload=await body(req);}catch{return json(res,400,{error:'Invalid retry request'});}
+    if(!payload||typeof payload!=='object'||Array.isArray(payload)||Object.keys(payload).length)return json(res,400,{error:'Invalid retry request'});
     try{return store.retryJob(id,worker.enabledKinds)?json(res,200,{retried:true}):json(res,409,{error:'Job is not failed or does not exist'});}
     catch{return json(res,500,{error:'Unable to retry background job'});}
   }

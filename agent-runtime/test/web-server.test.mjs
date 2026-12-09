@@ -102,7 +102,9 @@ test('Web shell serves one long conversation with streamed chat and idempotent r
     const verifyDb=new DatabaseSync(join(dir,'agent.sqlite3'));
     const retriedJob=verifyDb.prepare('SELECT status,attempts,error FROM background_jobs WHERE id=?').get(failedJobId);
     verifyDb.close();
-    assert.deepEqual(retriedJob,{status:'paused',attempts:0,error:'Feature disabled'},'Manual retries remain paused while their capability is disabled');
+    assert.equal(retriedJob.status,'paused','Manual retries remain paused while their capability is disabled');
+    assert.equal(retriedJob.attempts,0);
+    assert.equal(retriedJob.error,'Feature disabled');
     assert.equal((await fetch(base+'/api/meaning-explorations').then(r=>r.json())).explorations[0].turn_count,1);
     assert.equal((await fetch(base+'/api/requests/'+start.request_id).then(r=>r.json())).turn,null);
     assert.equal((await fetch(base+'/api/history?exploration=unknown')).status,404);
