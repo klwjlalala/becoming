@@ -2,7 +2,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {randomUUID} from 'node:crypto';
 import {ValidationError,NotFoundError,ConflictError} from './errors.mjs';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-function withBlocks(row){if(!row)return row;const content_blocks=JSON.parse(row.assistant_blocks||'[]');if(!Array.isArray(content_blocks))throw Error('Invalid persisted assistant content blocks');const {assistant_blocks,...rest}=row;return {...rest,content_blocks};}
+function withBlocks(row){if(!row)return row;const content_blocks=JSON.parse(row.assistant_blocks);if(!Array.isArray(content_blocks))throw Error('Invalid persisted assistant content blocks');const {assistant_blocks,...rest}=row;return {...rest,content_blocks};}
 export class Store {
   constructor(path){
     this.db=new DatabaseSync(path);
