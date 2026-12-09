@@ -328,7 +328,7 @@ def run_long_history_case(browser, base):
     held_history = []
     held_images = []
     page.route("**/api/history", lambda route: held_history.append(route))
-    page.route("**/api/assets/scroll-test-image", lambda route: held_images.append(route))
+    page.route("**/api/assets/*", lambda route: held_images.append(route))
     at_bottom = """() => {
         const h = document.getElementById('history');
         return h.clientHeight > 0 && h.scrollHeight - h.clientHeight > 6000 &&
