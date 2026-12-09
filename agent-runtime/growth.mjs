@@ -41,9 +41,36 @@ export class GrowthStore{
    }catch(error){this.db.exec('ROLLBACK');throw error;}finally{this.db.exec('PRAGMA foreign_keys=ON');}
   }
   this.db.exec('CREATE INDEX IF NOT EXISTS growth_parent ON growth_items(goal_id,id);');
+  this.db.exec("CREATE TABLE IF NOT EXISTS goal_dimensions(goal_id INTEGER PRIMARY KEY REFERENCES growth_items(id) ON DELETE CASCADE,dimension_id INTEGER NOT NULL CHECK(dimension_id BETWEEN 1 AND 5));");
  }
  item(id){const r=this.db.prepare('SELECT * FROM growth_items WHERE id=?').get(id);check(r,'Record not found');return {...r};}
  goal(id){const r=this.item(id);check(r.kind==='goal','Expected goal');return r;}
+ goalDimensions(){return this.db.prepare('SELECT goal_id,dimension_id FROM goal_dimensions ORDER BY goal_id').all();}
+ setGoalDimension(goalId,dimensionId){
+  check(Number.isSafeInteger(goalId)&&goalId>0&&(dimensionId===null||Number.isInteger(dimensionId)&&dimensionId>=1&&dimensionId<=5),'Invalid goal dimension');
+  this.db.exec('BEGIN IMMEDIATE');try{
+   this.goal(goalId);
+   if(dimensionId===null)this.db.prepare('DELETE FROM goal_dimensions WHERE goal_id=?').run(goalId);
+   else this.db.prepare('INSERT INTO goal_dimensions(goal_id,dimension_id) VALUES(?,?) ON CONFLICT(goal_id) DO UPDATE SET dimension_id=excluded.dimension_id').run(goalId,dimensionId);
+   this.db.exec('COMMIT');
+  }catch(error){this.db.exec('ROLLBACK');throw error;}
+  return this.goalDimensions();
+ }
+ importGoalDimensions(rows){
+  check(Array.isArray(rows),'Invalid legacy goal dimensions');
+  const orphaned=[];let migrated=0;
+  this.db.exec('BEGIN IMMEDIATE');try{
+   for(const row of rows){
+    check(row&&Number.isSafeInteger(row.goal_id)&&row.goal_id>0&&Number.isInteger(row.dimension_id)&&row.dimension_id>=1&&row.dimension_id<=5,'Invalid legacy goal dimension row');
+    const goal=this.db.prepare("SELECT 1 FROM growth_items WHERE id=? AND kind='goal'").get(row.goal_id);
+    if(!goal){orphaned.push(row.goal_id);continue;}
+    this.db.prepare('INSERT INTO goal_dimensions(goal_id,dimension_id) VALUES(?,?) ON CONFLICT(goal_id) DO UPDATE SET dimension_id=excluded.dimension_id').run(row.goal_id,row.dimension_id);
+    migrated++;
+   }
+   this.db.exec('COMMIT');
+  }catch(error){this.db.exec('ROLLBACK');throw error;}
+  return {migrated,orphaned};
+ }
  read(tool,args){
   args=validate(tool,args);check(READ.has(tool),'Not a read tool');const offset=args.offset??0,goal=tool==='get_goal'?this.goal(args.goal_id):null;
   const rows=goal?this.db.prepare('SELECT * FROM growth_items WHERE goal_id=? ORDER BY id LIMIT 31 OFFSET ?').all(goal.id,offset):this.db.prepare("SELECT * FROM growth_items WHERE kind='goal' ORDER BY id LIMIT 31 OFFSET ?").all(offset);
