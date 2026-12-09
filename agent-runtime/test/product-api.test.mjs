@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
 import {createServer as createHttpServer} from 'node:http';
 import {createServer as createNetServer} from 'node:net';
 import {mkdtempSync,rmSync} from 'node:fs';
@@ -18,8 +19,9 @@ async function freePort(){
   await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));
   return port;
 }
-async function jsonRequest(base,path,method='GET',payload=null){
+async function jsonRequest(base,path,method='GET',payload=null,idempotencyKey=null){
   const headers=method==='GET'?{}:{'origin':base,...(payload===null?{}:{'content-type':'application/json'})};
+  if(method==='POST'&&payload!==null)headers['idempotency-key']=idempotencyKey||randomUUID();
   const response=await fetch(base+path,{method,headers,body:payload===null?undefined:JSON.stringify(payload)});
   return {response,data:await response.json().catch(()=>({}))};
 }
@@ -103,9 +105,14 @@ test('three-space product APIs persist goals, learning, practice and past record
     assert.equal((await jsonRequest(base,'/api/history?scene='+encodeURIComponent('goal:99999'))).response.status,404);
 
 
-    result=await jsonRequest(base,'/api/learning','POST',{topic:'Python 异步编程',intention:'理解事件循环并完成练习'});
+    const learningPayload={topic:'Python 异步编程',intention:'理解事件循环并完成练习'},learningKey=randomUUID();
+    result=await jsonRequest(base,'/api/learning','POST',learningPayload,learningKey);
     assert.equal(result.response.status,201);
     const learning=result.data.record;assert.equal(learning.status,'active');
+    const duplicateLearning=await jsonRequest(base,'/api/learning','POST',learningPayload,learningKey);
+    assert.equal(duplicateLearning.response.status,201);assert.equal(duplicateLearning.data.record.id,learning.id,'A retried learning create must return the original record');
+    const conflictingLearning=await jsonRequest(base,'/api/learning','POST',{topic:'另一主题'},learningKey);
+    assert.equal(conflictingLearning.response.status,409,'An idempotency key cannot be reused with a different payload');
     result=await jsonRequest(base,'/api/learning');
     assert.equal(result.response.status,200);assert.equal(result.data.records.length,1);
 
@@ -115,8 +122,11 @@ test('three-space product APIs persist goals, learning, practice and past record
     result=await jsonRequest(base,'/api/learning','POST',{topic:''});
     assert.equal(result.response.status,400);
 
-    result=await jsonRequest(base,'/api/practice','POST',{kind:'meditation',title:'呼吸觉察',duration_seconds:180,completed_seconds:165});
+    const practicePayload={kind:'meditation',title:'呼吸觉察',duration_seconds:180,completed_seconds:165},practiceKey=randomUUID();
+    result=await jsonRequest(base,'/api/practice','POST',practicePayload,practiceKey);
     assert.equal(result.response.status,201);assert.equal(result.data.record.completed_seconds,165);
+    const duplicatePractice=await jsonRequest(base,'/api/practice','POST',practicePayload,practiceKey);
+    assert.equal(duplicatePractice.response.status,201);assert.equal(duplicatePractice.data.record.id,result.data.record.id);
     result=await jsonRequest(base,'/api/practice');
     assert.equal(result.response.status,200);assert.equal(result.data.records.length,1);
 
@@ -130,8 +140,11 @@ test('three-space product APIs persist goals, learning, practice and past record
     assert.equal(result.data.goals.length,1);
     assert.equal(result.data.goals[0].entries.length,2);
 
-    const note=await jsonRequest(base,'/api/fragments','POST',{text:'随手记下一念'});
+    const fragmentPayload={text:'随手记下一念'},fragmentKey=randomUUID();
+    const note=await jsonRequest(base,'/api/fragments','POST',fragmentPayload,fragmentKey);
     assert.equal(note.response.status,201);assert.equal(note.data.record.source_role,'note');
+    const duplicateNote=await jsonRequest(base,'/api/fragments','POST',fragmentPayload,fragmentKey);
+    assert.equal(duplicateNote.response.status,201);assert.equal(duplicateNote.data.record.id,note.data.record.id);
     const fragmentId=note.data.record.id;
     const invalid=await jsonRequest(base,'/api/fragments','POST',{text:'伪造来源',source_role:'user',source_turn_id:'missing'});
     assert.equal(invalid.response.status,400);
