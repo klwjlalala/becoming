@@ -283,10 +283,11 @@ export class Agent{
         }
         throw error;
       }
-      let confirmed=[];if(this.understanding){try{confirmed=this.understanding.resolve(turn.id);}catch{errors.push('confirmation_failed');}}
+      let confirmed=[];if(this.understanding){try{confirmed=this.understanding.resolve(turn.id);}catch(error){errors.push('confirmation_failed');console.error('[agent] personal understanding confirmation resolution failed',error);}}
       const activeInstruction=this.store.getInstructions(conversationId);
       return {...turn,content_blocks:contentBlocks,pending_growth:this.growth?.getPending(conversationId)??null,event:{growth:growthEvent,capabilities:capabilityEvents,session_instruction:activeInstruction?{status:instructionUpdate?(previousInstruction?'updated':'pinned'):'active',version:activeInstruction.version,characters:Array.from(activeInstruction.content).length}:null,retrieved_memory_ids:memories.map(m=>m.id),retrieved_claim_ids:claims.map(c=>c.id),confirmed_claim_ids:confirmed,queued_job_ids:this.store.jobs(turn.id).map(j=>j.id),memory_search:this.memory?.lastSearch??null,understanding_search:this.understanding?.lastSearch??null,context_degraded:errors.includes('memory_retrieve_failed')||errors.includes('understanding_retrieve_failed'),errors}};
     });
+    // Recover only the serialization tail; the original run is returned and its rejection remains visible to the request handler.
     this.tail=run.catch(()=>{});return run;
   }
 }

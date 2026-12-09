@@ -144,6 +144,7 @@ createServer(async(req,res)=>{
     // Queue the deletion behind any currently running agent request.
     let conversationDeleted=false;
     const operation=agent.tail.then(()=>{growth.cancel('default');store.deleteConversation('default');conversationDeleted=true;assetStore.cleanupPendingDeletes();});
+    // Keep later deletions serialized; this request still awaits and reports the original operation.
     agent.tail=operation.catch(()=>{});
     try{await operation;return json(res,200,{deleted:true});}
     catch{return json(res,500,{error:conversationDeleted?'Chat deleted; image file cleanup is pending':'Unable to clear daily chat',deleted:conversationDeleted});}
