@@ -82,7 +82,7 @@ createServer(async(req,res)=>{
   };
   if(p==='/api/workspace-conversations'&&req.method==='POST'){
     if(req.headers.origin!=='http://'+host||!req.headers['content-type']?.startsWith('application/json'))return json(res,403,{error:'Invalid request origin'});
-    try{const {scene}=await body(req);if(!validWorkspace(scene))return json(res,404,{error:'Workspace not found'});return json(res,200,{conversation_id:store.ensureWorkspaceConversation(scene)});}
+    try{const input=await body(req);if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).length!==1||typeof input.scene!=='string')throw new ValidationError('Invalid workspace scene');const {scene}=input;if(!validWorkspace(scene))return json(res,404,{error:'Workspace not found'});return json(res,200,{conversation_id:store.ensureWorkspaceConversation(scene)});}
     catch(error){return apiFailure(res,error,'Unable to open workspace');}
   }
   const exploration=url.searchParams.get('exploration'),scene=url.searchParams.get('scene');
@@ -118,10 +118,10 @@ createServer(async(req,res)=>{
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
     const id=Number(retryJobMatch[1]);if(!Number.isSafeInteger(id)||id<1)return json(res,400,{error:'Invalid job ID'});
     let payload;
-    try{payload=await body(req);}catch{return json(res,400,{error:'Invalid retry request'});}
-    if(!payload||typeof payload!=='object'||Array.isArray(payload)||Object.keys(payload).length)return json(res,400,{error:'Invalid retry request'});
+    try{payload=await body(req);if(!payload||typeof payload!=='object'||Array.isArray(payload)||Object.keys(payload).length)throw new ValidationError('Invalid retry request');}
+    catch(error){return apiFailure(res,error,'Invalid retry request');}
     try{return store.retryJob(id,worker.enabledKinds,worker.disabledKinds)?json(res,200,{retried:true}):json(res,409,{error:'Job is not failed or does not exist'});}
-    catch{return json(res,500,{error:'Unable to retry background job'});}
+    catch(error){return apiFailure(res,error,'Unable to retry background job');}
   }
   if(req.method==='GET'&&p==='/api/model-status'){
     try{const response=await fetch(gateway.url+'/health',{redirect:'error',signal:AbortSignal.timeout(3000)});const data=await response.json();return json(res,200,{gateway_reachable:response.ok&&data.ok===true,model_configured:typeof data.model_configured==='boolean'?data.model_configured:null});}
@@ -137,7 +137,7 @@ createServer(async(req,res)=>{
     try{
       const payload={format:'becoming-text-export-v1',exported_at:new Date().toISOString(),conversations:store.conversations().map(conversation=>({...conversation,turns:store.history(-1,conversation.id)})),goals:growth.store.db.prepare('SELECT * FROM growth_items ORDER BY id').all(),learning_records:store.db.prepare('SELECT * FROM learning_records ORDER BY created_at').all(),practice_records:store.db.prepare('SELECT * FROM practice_records ORDER BY created_at').all(),fragments:store.fragments(),life_compass:compassPayload(),memories:memory?.list()||[],understanding:understanding?.list().map(claim=>understanding.payload(claim))||[]};
       res.setHeader('Content-Disposition','attachment; filename="becoming-text-data.json"');return json(res,200,payload);
-    }catch{return json(res,500,{error:'Unable to export local text data'});}
+    }catch(error){return apiFailure(res,error,'Unable to export local text data');}
   }
   if(req.method==='DELETE'&&p==='/api/local-data/daily-chat'){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
@@ -176,7 +176,7 @@ createServer(async(req,res)=>{
   }
   if(req.method==='POST'&&p==='/api/goals'){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
-    try{const input=await body(req),result=growth.store.apply(growth.store.prepare('create_goal',{text:input.text,...(Object.hasOwn(input,'motivation')?{motivation:input.motivation}:{})}));return json(res,201,{goal:result.record});}
+    try{const input=await body(req);if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(key=>!['text','motivation'].includes(key)))throw new ValidationError('Invalid goal request');const result=growth.store.apply(growth.store.prepare('create_goal',{text:input.text,...(Object.hasOwn(input,'motivation')?{motivation:input.motivation}:{})}));return json(res,201,{goal:result.record});}
     catch(error){return apiFailure(res,error,'Unable to create goal');}
   }
   const goalConclusionMatch=p.match(/^\/api\/goals\/(\d+)\/conclusion$/);
@@ -189,7 +189,8 @@ createServer(async(req,res)=>{
   if(req.method==='POST'&&goalChildMatch){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
     try{
-      const input=await body(req),tool=goalChildMatch[2]==='actions'?'create_action':'record_reflection';
+      const input=await body(req);if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).length!==1||typeof input.text!=='string')throw new ValidationError('Invalid goal record');
+      const tool=goalChildMatch[2]==='actions'?'create_action':'record_reflection';
       const result=growth.store.apply(growth.store.prepare(tool,{goal_id:Number(goalChildMatch[1]),text:input.text}));
       return json(res,201,{record:result.record});
     }catch(error){return apiFailure(res,error,'Unable to add goal record');}
@@ -198,7 +199,8 @@ createServer(async(req,res)=>{
   if(req.method==='PATCH'&&goalItemMatch){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
     try{
-      const input=await body(req),args={id:Number(goalItemMatch[1])};
+      const input=await body(req);if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(key=>!['text','status','motivation'].includes(key)))throw new ValidationError('Invalid goal update');
+      const args={id:Number(goalItemMatch[1])};
       if(Object.hasOwn(input,'text'))args.text=input.text;
       if(Object.hasOwn(input,'status'))args.status=input.status;
       if(Object.hasOwn(input,'motivation'))args.motivation=input.motivation;
@@ -273,7 +275,7 @@ createServer(async(req,res)=>{
     try{
       const goals=growth.store.read('list_goals',{offset:0}).items.map(goal=>({...goal,entries:growth.store.read('get_goal',{goal_id:goal.id,offset:0}).items}));
       return json(res,200,{learning_records:store.learningRecords(100),practice_records:store.practiceRecords(100),fragments:store.fragments(),goals,meaning_explorations:store.meaningExplorations()});
-    }catch{return json(res,500,{error:'Unable to load personal history'});}
+    }catch(error){return apiFailure(res,error,'Unable to load personal history');}
   }
   if(req.method==='GET'&&p==='/api/memories')return json(res,200,{memories:memory?.list()||[]});
   if(req.method==='GET'&&p==='/api/understanding')return json(res,200,{claims:understanding?.list()||[]});
