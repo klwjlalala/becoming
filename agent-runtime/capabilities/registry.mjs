@@ -114,7 +114,7 @@ export class CapabilityRegistry{
   }
 }
 
-export async function runCapabilityLoop(model,messages,registry,{signal,onToken,conversationId='default',maxRounds=6,maxCalls=8}={}){
+export async function runCapabilityLoop(model,messages,registry,{signal,onToken,conversationId='default',assetBatchId=null,maxRounds=6,maxCalls=8}={}){
   if(!model||typeof model.completeStructured!=='function'&&typeof model.streamStructured!=='function')throw Error('Model does not support structured tool calling');
   const context=messages.map(message=>({...message}));
   const active=new Set(registry.initialNames());
@@ -149,7 +149,7 @@ export async function runCapabilityLoop(model,messages,registry,{signal,onToken,
       const name=call.function.name;
       let execution;
       if(!active.has(name))execution={ok:false,error:'capability_not_activated'};
-      else try{execution=await registry.execute(name,call.function.arguments,{signal,conversationId,round,callId:call.id});}
+      else try{execution=await registry.execute(name,call.function.arguments,{signal,conversationId,round,callId:call.id,assetBatchId});}
       catch(error){execution={ok:false,error:'capability_execution_failed'};}
       const result=execution.result;
       if(Array.isArray(result?.activate))for(const item of result.activate)if(registry.has(item))active.add(item);

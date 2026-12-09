@@ -27,8 +27,11 @@ if(growthPath===path)throw Error('Growth and transcript databases must be separa
 mkdirSync(dirname(growthPath),{recursive:true});
 const growth=new GrowthTools(gateway,new GrowthStore(growthPath));
 const capabilities=registerDefaultCapabilities({registry:new CapabilityRegistry(),growth,gateway,assetStore});
-const agent=new Agent(store,gateway,{memory,understanding,growth,capabilities});
-const worker=new BackgroundWorker(store,{'long_memory.extract':id=>{if(!memory)throw Error('Memory disabled');return memory.extract(id);},'personal_understanding.process':id=>{if(!understanding)throw Error('Understanding disabled');return understanding.processTurn(id);}});
+const agent=new Agent(store,gateway,{memory,understanding,growth,capabilities,assetStore});
+const jobHandlers={},disabledJobKinds=[];
+if(memory)jobHandlers['long_memory.extract']=id=>memory.extract(id);else disabledJobKinds.push('long_memory.extract');
+if(understanding)jobHandlers['personal_understanding.process']=id=>understanding.processTurn(id);else disabledJobKinds.push('personal_understanding.process');
+const worker=new BackgroundWorker(store,jobHandlers,{disabledKinds:disabledJobKinds});
 setInterval(()=>{worker.tick().catch(()=>console.error('Background worker tick failed'));},1000).unref();
 const assets=new Map([['/',['text/html; charset=utf-8','index.html']],['/app.js',['text/javascript; charset=utf-8','app.js']],['/product.js',['text/javascript; charset=utf-8','product.js']],['/style.css',['text/css; charset=utf-8','style.css']]]);
 function json(res,status,body){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(body));}
@@ -96,6 +99,14 @@ createServer(async(req,res)=>{
   if(req.method==='GET'&&p==='/api/status'){const instruction=store.getInstructions(conversationId);return json(res,200,{jobs:store.jobCounts(),memoryEnabled:!!memory,conversationId,sessionInstruction:instruction?{active:true,version:instruction.version,characters:Array.from(instruction.content).length}: {active:false}});}
 
   const validProductMutation=()=>req.headers.origin==='http://'+host&&(req.method==='DELETE'||req.headers['content-type']?.startsWith('application/json'));
+  if(req.method==='GET'&&p==='/api/jobs/failed')return json(res,200,{jobs:store.failedJobs()});
+  const retryJobMatch=p.match(/^\/api\/jobs\/(\d+)\/retry$/);
+  if(req.method==='POST'&&retryJobMatch){
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    const id=Number(retryJobMatch[1]);if(!Number.isSafeInteger(id)||id<1)return json(res,400,{error:'Invalid job ID'});
+    try{return store.retryJob(id)?json(res,200,{retried:true}):json(res,409,{error:'Job is not failed or does not exist'});}
+    catch{return json(res,500,{error:'Unable to retry background job'});}
+  }
   if(req.method==='GET'&&p==='/api/model-status'){
     try{const response=await fetch(gateway.url+'/health',{redirect:'error',signal:AbortSignal.timeout(3000)});const data=await response.json();return json(res,200,{gateway_reachable:response.ok&&data.ok===true,model_configured:typeof data.model_configured==='boolean'?data.model_configured:null});}
     catch{return json(res,200,{gateway_reachable:false,model_configured:null});}
@@ -120,10 +131,11 @@ createServer(async(req,res)=>{
   if(req.method==='DELETE'&&p==='/api/local-data/daily-chat'){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
     // Queue the deletion behind any currently running agent request.
-    const operation=agent.tail.then(()=>{growth.cancel('default');store.deleteConversation('default');});
+    let conversationDeleted=false;
+    const operation=agent.tail.then(()=>{growth.cancel('default');store.deleteConversation('default');conversationDeleted=true;assetStore.cleanupPendingDeletes();});
     agent.tail=operation.catch(()=>{});
     try{await operation;return json(res,200,{deleted:true});}
-    catch{return json(res,500,{error:'Unable to clear daily chat'});}
+    catch{return json(res,500,{error:conversationDeleted?'Chat deleted; image file cleanup is pending':'Unable to clear daily chat',deleted:conversationDeleted});}
   }
   if(req.method==='GET'&&p==='/api/life-compass')return json(res,200,compassPayload());
   if(req.method==='PUT'&&p==='/api/life-compass'){

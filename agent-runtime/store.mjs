@@ -1,5 +1,6 @@
 import {DatabaseSync} from 'node:sqlite';
 import {randomUUID} from 'node:crypto';
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function withBlocks(row){if(!row)return row;let content_blocks=[];try{const parsed=JSON.parse(row.assistant_blocks||'[]');if(Array.isArray(parsed))content_blocks=parsed;}catch{}const {assistant_blocks,...rest}=row;return {...rest,content_blocks};}
 export class Store {
   constructor(path){
@@ -9,6 +10,7 @@ export class Store {
       INSERT OR IGNORE INTO conversations VALUES('default','长期会话',CURRENT_TIMESTAMP);
       CREATE TABLE IF NOT EXISTS meaning_explorations(conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE);
       CREATE TABLE IF NOT EXISTS turns(id TEXT PRIMARY KEY,user TEXT NOT NULL,assistant TEXT NOT NULL,assistant_blocks TEXT NOT NULL DEFAULT '[]',created_at TEXT NOT NULL,conversation_id TEXT NOT NULL DEFAULT 'default' REFERENCES conversations(id) ON DELETE CASCADE);
+      CREATE TABLE IF NOT EXISTS assets(id TEXT PRIMARY KEY,file_name TEXT NOT NULL UNIQUE,mime_type TEXT NOT NULL CHECK(mime_type IN ('image/png','image/jpeg','image/webp')),size_bytes INTEGER NOT NULL CHECK(size_bytes>0 AND size_bytes<=15000000),created_at TEXT NOT NULL,turn_id TEXT REFERENCES turns(id) ON DELETE SET NULL,batch_id TEXT,pending_delete INTEGER NOT NULL DEFAULT 0 CHECK(pending_delete IN (0,1)),CHECK(turn_id IS NULL OR batch_id IS NULL));
       CREATE TABLE IF NOT EXISTS conversation_instructions(conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,content TEXT NOT NULL CHECK(length(trim(content))>0 AND length(content)<=16000),source_turn_id TEXT REFERENCES turns(id) ON DELETE SET NULL,version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS conversation_instruction_sources(conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,source_turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,created_at TEXT NOT NULL,PRIMARY KEY(conversation_id,source_turn_id));
       CREATE TABLE IF NOT EXISTS turn_requests(request_id TEXT PRIMARY KEY,turn_id TEXT NOT NULL UNIQUE REFERENCES turns(id) ON DELETE CASCADE);
@@ -57,9 +59,37 @@ export class Store {
     const fragmentColumns=this.db.prepare('PRAGMA table_info(personal_fragments)').all().map(c=>c.name);
     if(!fragmentColumns.includes('record_kind'))this.db.exec("ALTER TABLE personal_fragments ADD COLUMN record_kind TEXT NOT NULL DEFAULT 'fragment' CHECK(record_kind IN ('fragment','review','goal_closure'))");
     if(!fragmentColumns.includes('title'))this.db.exec("ALTER TABLE personal_fragments ADD COLUMN title TEXT NOT NULL DEFAULT ''");
-    this.db.exec('CREATE INDEX IF NOT EXISTS turns_conversation ON turns(conversation_id)');
+    const assetColumns=this.db.prepare('PRAGMA table_info(assets)').all().map(c=>c.name);
+    if(!assetColumns.includes('turn_id'))this.db.exec('ALTER TABLE assets ADD COLUMN turn_id TEXT REFERENCES turns(id) ON DELETE SET NULL');
+    if(!assetColumns.includes('batch_id'))this.db.exec('ALTER TABLE assets ADD COLUMN batch_id TEXT');
+    if(!assetColumns.includes('pending_delete'))this.db.exec('ALTER TABLE assets ADD COLUMN pending_delete INTEGER NOT NULL DEFAULT 0 CHECK(pending_delete IN (0,1))');
+    this.db.exec('CREATE INDEX IF NOT EXISTS turns_conversation ON turns(conversation_id); CREATE INDEX IF NOT EXISTS assets_turn ON assets(turn_id); CREATE INDEX IF NOT EXISTS assets_batch ON assets(batch_id)');
+    this.backfillAssetOwnership();
     this.db.exec("UPDATE background_jobs SET status=CASE WHEN attempts>=3 THEN 'failed' ELSE 'pending' END,error='Interrupted' WHERE status='running'");
     this.db.exec("UPDATE background_jobs SET status='done',error=NULL WHERE kind='long_memory.extract' AND turn_id IN (SELECT turn_id FROM long_memory_extraction_receipts)");
+  }
+  backfillAssetOwnership(){
+    const owners=new Map();
+    const rows=this.db.prepare("SELECT id,assistant_blocks FROM turns WHERE assistant_blocks IS NOT NULL AND assistant_blocks<>'' AND assistant_blocks<>'[]'").all();
+    for(const row of rows){
+      const blocks=JSON.parse(row.assistant_blocks);
+      if(!Array.isArray(blocks))throw Error('Invalid persisted assistant content blocks in turn '+row.id);
+      for(const block of blocks){
+        if(block?.type!=='image')continue;
+        if(typeof block.asset_id!=='string'||!UUID.test(block.asset_id))throw Error('Invalid persisted image asset reference in turn '+row.id);
+        const previous=owners.get(block.asset_id);
+        if(previous&&previous!==row.id)throw Error('Image asset is referenced by multiple turns: '+block.asset_id);
+        owners.set(block.asset_id,row.id);
+      }
+    }
+    const find=this.db.prepare('SELECT turn_id,pending_delete FROM assets WHERE id=?');
+    const attach=this.db.prepare('UPDATE assets SET turn_id=? WHERE id=? AND turn_id IS NULL AND pending_delete=0');
+    for(const [assetId,turnId] of owners){
+      const asset=find.get(assetId);
+      if(!asset)continue;
+      if(asset.turn_id&&asset.turn_id!==turnId)throw Error('Image asset ownership conflicts with persisted message: '+assetId);
+      if(!asset.turn_id&&!asset.pending_delete)attach.run(turnId,assetId);
+    }
   }
   transaction(fn){
     this.db.exec('BEGIN IMMEDIATE');
@@ -84,17 +114,30 @@ export class Store {
   getInstructions(conversationId='default'){this.requireConversation(conversationId);return this.db.prepare('SELECT conversation_id,content,source_turn_id,version,created_at,updated_at FROM conversation_instructions WHERE conversation_id=?').get(conversationId)||null;}
   clearInstructions(conversationId='default'){this.requireConversation(conversationId);return this.db.prepare('DELETE FROM conversation_instructions WHERE conversation_id=?').run(conversationId).changes>0;}
   instructionSourceIds(conversationId='default'){this.requireConversation(conversationId);return this.db.prepare('SELECT source_turn_id FROM conversation_instruction_sources WHERE conversation_id=? ORDER BY created_at,source_turn_id').all(conversationId).map(row=>row.source_turn_id);}
-  deleteConversation(id){this.requireConversation(id);return this.transaction(()=>{this.db.prepare('DELETE FROM conversation_instructions WHERE conversation_id=?').run(id);this.db.prepare('DELETE FROM conversation_instruction_sources WHERE conversation_id=?').run(id);this.db.prepare('DELETE FROM turns WHERE conversation_id=?').run(id);if(id!=='default')this.db.prepare('DELETE FROM conversations WHERE id=?').run(id);});}
+  deleteConversation(id){this.requireConversation(id);return this.transaction(()=>{this.db.prepare("UPDATE assets SET pending_delete=1,turn_id=NULL,batch_id=NULL WHERE turn_id IN (SELECT id FROM turns WHERE conversation_id=?) AND pending_delete=0").run(id);this.db.prepare('DELETE FROM conversation_instructions WHERE conversation_id=?').run(id);this.db.prepare('DELETE FROM conversation_instruction_sources WHERE conversation_id=?').run(id);this.db.prepare('DELETE FROM turns WHERE conversation_id=?').run(id);if(id!=='default')this.db.prepare('DELETE FROM conversations WHERE id=?').run(id);});}
   requestTurn(requestId){if(typeof requestId!=='string'||!requestId)return null;const row=this.db.prepare('SELECT turn_id FROM turn_requests WHERE request_id=?').get(requestId);return row?this.turn(row.turn_id):null;}
-  append(user,assistant,kinds=[],conversationId='default',requestId=null,instructionUpdate=null,blocks=[]){
+  append(user,assistant,kinds=[],conversationId='default',requestId=null,instructionUpdate=null,blocks=[],assetBatchId=null){
     this.requireConversation(conversationId);
     if(!Array.isArray(blocks)||blocks.length>16)throw Error('Invalid content blocks');
+    if(assetBatchId!==null&&(typeof assetBatchId!=='string'||!UUID.test(assetBatchId)))throw Error('Invalid asset batch ID');
+    const imageAssetIds=blocks.filter(block=>block?.type==='image').map(block=>block.asset_id);
+    if(imageAssetIds.some(id=>typeof id!=='string'||!UUID.test(id))||new Set(imageAssetIds).size!==imageAssetIds.length)throw Error('Invalid or duplicate image asset references');
+    if(imageAssetIds.length&&!assetBatchId)throw Error('Image blocks require a staged asset batch');
     const blockJson=JSON.stringify(blocks);if(blockJson.length>128000)throw Error('Content blocks too large');
     return this.transaction(()=>{
       if(requestId){const existing=this.db.prepare('SELECT turn_id FROM turn_requests WHERE request_id=?').get(requestId);if(existing)return this.turn(existing.turn_id);}
       const t={id:randomUUID(),user,assistant,created_at:new Date().toISOString(),conversation_id:conversationId};
       this.db.prepare('INSERT INTO turns(id,user,assistant,assistant_blocks,created_at,conversation_id) VALUES(?,?,?,?,?,?)').run(t.id,t.user,assistant,blockJson,t.created_at,conversationId);
       if(requestId)this.db.prepare('INSERT INTO turn_requests(request_id,turn_id) VALUES(?,?)').run(requestId,t.id);
+      if(assetBatchId!==null){
+        const staged=this.db.prepare('SELECT id FROM assets WHERE batch_id=? AND pending_delete=0 ORDER BY id').all(assetBatchId).map(row=>row.id);
+        const expected=[...imageAssetIds].sort();
+        if(staged.length!==expected.length||staged.some((id,index)=>id!==expected[index]))throw Error('Staged image assets do not match message content blocks');
+        if(staged.length){
+          const attached=this.db.prepare('UPDATE assets SET turn_id=?,batch_id=NULL WHERE batch_id=? AND pending_delete=0').run(t.id,assetBatchId);
+          if(attached.changes!==staged.length)throw Error('Unable to attach all staged image assets to the message');
+        }
+      }
       if(instructionUpdate){
         const content=instructionUpdate.content;
         if(typeof content!=='string'||!content.trim()||content.length>16000)throw Error('Invalid session instructions');
@@ -145,16 +188,35 @@ export class Store {
   }
   turn(id){return withBlocks(this.db.prepare('SELECT id,user,assistant,assistant_blocks,created_at,conversation_id FROM turns WHERE id=?').get(id));}
   jobs(turnId){return turnId?this.db.prepare('SELECT * FROM background_jobs WHERE turn_id=? ORDER BY id').all(turnId):this.db.prepare('SELECT * FROM background_jobs ORDER BY id DESC LIMIT 200').all();}
-  claim(){
+  failedJobs(){return this.db.prepare("SELECT id,turn_id,kind,attempts,error FROM background_jobs WHERE status='failed' ORDER BY id DESC LIMIT 100").all();}
+  pauseJobs(kinds){
+    if(!Array.isArray(kinds)||kinds.some(kind=>typeof kind!=='string'||!kind))throw Error('Invalid job kinds');
+    const values=[...new Set(kinds)];if(!values.length)return 0;
+    return this.db.prepare("UPDATE background_jobs SET status='paused',error='Feature disabled' WHERE status='pending' AND kind IN ("+values.map(()=>'?').join(',')+")").run(...values).changes;
+  }
+  resumeJobs(kinds){
+    if(!Array.isArray(kinds)||kinds.some(kind=>typeof kind!=='string'||!kind))throw Error('Invalid job kinds');
+    const values=[...new Set(kinds)];if(!values.length)return 0;
+    return this.db.prepare("UPDATE background_jobs SET status='pending',error=NULL WHERE status='paused' AND kind IN ("+values.map(()=>'?').join(',')+")").run(...values).changes;
+  }
+  retryJob(id){
+    if(!Number.isSafeInteger(id)||id<1)throw Error('Invalid job ID');
+    return this.db.prepare("UPDATE background_jobs SET status='pending',attempts=0,error=NULL WHERE id=? AND status='failed'").run(id).changes===1;
+  }
+  claim(availableKinds=null){
+    if(availableKinds!==null&&(!Array.isArray(availableKinds)||availableKinds.some(kind=>typeof kind!=='string'||!kind)))throw Error('Invalid available job kinds');
+    const kinds=availableKinds===null?null:[...new Set(availableKinds)];if(kinds&&kinds.length===0)return null;
     return this.transaction(()=>{
-      const j=this.db.prepare("SELECT * FROM background_jobs WHERE status='pending' AND attempts<3 ORDER BY priority DESC,id LIMIT 1").get();
+      const filter=kinds?' AND kind IN ('+kinds.map(()=>'?').join(',')+')':'';
+      const j=this.db.prepare("SELECT * FROM background_jobs WHERE status='pending' AND attempts<3"+filter+" ORDER BY priority DESC,id LIMIT 1").get(...(kinds||[]));
       if(!j)return null;
       this.db.prepare("UPDATE background_jobs SET status='running',attempts=attempts+1,error=NULL WHERE id=?").run(j.id);
       return {...j,attempts:j.attempts+1};
     });
   }
   finish(id,error=null){
-    this.db.prepare("UPDATE background_jobs SET status=CASE WHEN ? IS NULL THEN 'done' WHEN attempts>=3 THEN 'failed' ELSE 'pending' END,error=? WHERE id=? AND status='running'").run(error,error,id);
+    const detail=error===null?null:String(error).slice(0,500);
+    return this.db.prepare("UPDATE background_jobs SET status=CASE WHEN ? IS NULL THEN 'done' WHEN attempts>=3 THEN 'failed' ELSE 'pending' END,error=? WHERE id=? AND status='running'").run(detail,detail,id).changes===1;
   }
   jobCounts(){return Object.fromEntries(this.db.prepare('SELECT status,COUNT(*) AS count FROM background_jobs GROUP BY status').all().map(r=>[r.status,r.count]));}
 

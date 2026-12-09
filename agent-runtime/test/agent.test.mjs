@@ -94,7 +94,9 @@ test('source boundaries and credentials are rejected; failed jobs retry finitely
  assert.throws(()=>memory.write(t.id,[{key:'运动',category:'subjective',quote:'喜欢跑步'}]));
  const worker=new BackgroundWorker(store,{'long_memory.extract':id=>memory.extract(id)});
  await worker.tick();await worker.tick();await worker.tick();
- assert.equal(store.jobs(t.id)[0].status,'failed');assert.equal(store.jobs(t.id)[0].attempts,3);assert.equal(await worker.tick(),false);
+ assert.equal(store.jobs(t.id)[0].status,'failed');assert.equal(store.jobs(t.id)[0].attempts,3);assert.match(store.jobs(t.id)[0].error,/Unexpected|JSON|position/i);assert.equal(await worker.tick(),false);
+ assert.equal(store.retryJob(store.jobs(t.id)[0].id),true,'A failed job can be explicitly recovered');
+ assert.equal(store.jobs(t.id)[0].status,'pending');assert.equal(store.jobs(t.id)[0].attempts,0);assert.equal(store.jobs(t.id)[0].error,null);
  store.close();
 });
 
@@ -116,4 +118,27 @@ test('per-turn product context stays hidden from the transcript and expires afte
  assert.equal(store.history()[0].user,visible);
  assert.throws(()=>agent.reply('invalid context','default',{context:{unexpected:'not allowed'}}));
  store.close();
+});
+
+
+test('disabled background capabilities pause queued jobs without consuming retries and resume when enabled',async()=>{
+  const store=new Store(':memory:');
+  try{
+    const turn=store.append('长期偏好','已记录',['long_memory.extract','personal_understanding.process']);
+    const disabled=new BackgroundWorker(store,{}, {disabledKinds:['long_memory.extract','personal_understanding.process']});
+    assert.deepEqual(store.jobs(turn.id).map(job=>job.status),['paused','paused']);
+    assert.deepEqual(store.jobs(turn.id).map(job=>job.attempts),[0,0]);
+    assert.equal(await disabled.tick(),false);
+    let processed=0;
+    const memoryWorker=new BackgroundWorker(store,{'long_memory.extract':async()=>{processed++;}}, {disabledKinds:['personal_understanding.process']});
+    assert.deepEqual(store.jobs(turn.id).map(job=>job.status),['pending','paused']);
+    assert.equal(await memoryWorker.tick(),true);
+    assert.equal(processed,1);
+    assert.deepEqual(store.jobs(turn.id).map(job=>job.status),['done','paused']);
+    const understandingWorker=new BackgroundWorker(store,{'personal_understanding.process':async()=>{processed++;}}, {disabledKinds:['long_memory.extract']});
+    assert.deepEqual(store.jobs(turn.id).map(job=>job.status),['done','pending']);
+    assert.equal(await understandingWorker.tick(),true);
+    assert.equal(processed,2);
+    assert.deepEqual(store.jobs(turn.id).map(job=>job.status),['done','done']);
+  }finally{store.close();}
 });

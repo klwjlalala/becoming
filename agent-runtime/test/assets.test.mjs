@@ -1,18 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,rmSync,existsSync,readdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Store} from '../store.mjs';
 import {AssetStore} from '../assets.mjs';
+import {Agent} from '../agent.mjs';
+import {CapabilityRegistry} from '../capabilities/registry.mjs';
 
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/xj8AAAAASUVORK5CYII=','base64');
 
 test('AssetStore persists and validates local image assets',()=>{
   const dir=mkdtempSync(join(tmpdir(),'becoming-assets-')),store=new Store(':memory:');
   try{
-    const assets=new AssetStore(store,dir),saved=assets.save(png,'image/png');
+    const assets=new AssetStore(store,dir),batchId='11111111-1111-4111-8111-111111111111',saved=assets.save(png,'image/png',{batchId});
     assert.match(saved.id,/^[0-9a-f-]{36}$/i);
+    assert.equal(assets.read(saved.id),null,'Uncommitted assets must not be publicly readable');
+    const blocks=[{type:'image',asset_id:saved.id,alt:'test'}];
+    store.append('draw','done',[],'default',null,null,blocks,batchId);
     const loaded=assets.read(saved.id);
     assert.equal(loaded.asset.mime_type,'image/png');
     assert.deepEqual(loaded.buffer,png);
@@ -28,9 +33,9 @@ test('message visual blocks and image assets survive a SQLite process restart',(
   const dbPath=join(dir,'agent.sqlite3'),assetDir=join(dir,'assets');
   let store=new Store(dbPath);
   try{
-    const assets=new AssetStore(store,assetDir),saved=assets.save(png,'image/png');
+    const assets=new AssetStore(store,assetDir),batchId='22222222-2222-4222-8222-222222222222',saved=assets.save(png,'image/png',{batchId});
     const blocks=[{type:'image',asset_id:saved.id,alt:'山顶远望城市',caption:'辅助理解场景'}];
-    const turn=store.append('请画出这个场景','已经生成图片。',[],'default',null,null,blocks);
+    const turn=store.append('请画出这个场景','已经生成图片。',[],'default',null,null,blocks,batchId);
     store.close();
     store=new Store(dbPath);
     const reopenedAssets=new AssetStore(store,assetDir);
@@ -44,4 +49,44 @@ test('message visual blocks and image assets survive a SQLite process restart',(
     try{store.close();}catch{}
     rmSync(dir,{recursive:true,force:true});
   }
+});
+
+
+test('conversation deletion marks owned assets for durable cleanup',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'becoming-asset-delete-')),store=new Store(':memory:');
+  try{
+    const assets=new AssetStore(store,dir),batchId='33333333-3333-4333-8333-333333333333';
+    const saved=assets.save(png,'image/png',{batchId});
+    const blocks=[{type:'image',asset_id:saved.id,alt:'delete me'}];
+    store.append('draw','done',[],'default',null,null,blocks,batchId);
+    const file=join(dir,saved.id+'.png');assert.equal(existsSync(file),true);
+    store.deleteConversation('default');
+    assert.equal(assets.read(saved.id),null,'Deleted conversation assets must immediately become inaccessible');
+    assert.equal(store.db.prepare('SELECT pending_delete FROM assets WHERE id=?').get(saved.id).pending_delete,1);
+    assert.equal(assets.cleanupPendingDeletes(),1);
+    assert.equal(existsSync(file),false);
+    assert.equal(store.db.prepare('SELECT COUNT(*) AS count FROM assets').get().count,0);
+  }finally{store.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('failed agent turns discard staged image assets',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'becoming-asset-abort-')),store=new Store(':memory:');
+  try{
+    const assets=new AssetStore(store,dir),registry=new CapabilityRegistry();
+    registry.register({name:'image_generate',description:'Generate a test image',category:'visualization',alwaysAvailable:true,parameters:{type:'object',properties:{prompt:{type:'string'}},required:['prompt'],additionalProperties:false},handler:async(args,{assetBatchId})=>{
+      const saved=assets.save(png,'image/png',{batchId:assetBatchId});
+      return {asset_id:saved.id,blocks:[{type:'image',asset_id:saved.id,alt:'generated'}]};
+    }});
+    let calls=0;
+    const model={completeStructured:async()=>{
+      calls++;
+      if(calls===1)return {text:'正在生成图片。',tool_calls:[{id:'call-1',type:'function',function:{name:'image_generate',arguments:'{"prompt":"a test image"}'}}]};
+      throw Error('upstream failed after image generation');
+    }};
+    const agent=new Agent(store,model,{capabilities:registry,assetStore:assets});
+    await assert.rejects(agent.reply('请生成一张图片'),/upstream failed after image generation/);
+    assert.equal(store.history().length,0);
+    assert.equal(store.db.prepare('SELECT COUNT(*) AS count FROM assets').get().count,0);
+    assert.deepEqual(readdirSync(dir),[]);
+  }finally{store.close();rmSync(dir,{recursive:true,force:true});}
 });

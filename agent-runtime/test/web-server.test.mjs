@@ -91,6 +91,9 @@ test('Web shell serves one long conversation with streamed chat and idempotent r
     assert.equal((await fetch(base+'/api/history').then(r=>r.json())).turns.length,1);
     assert.equal((await fetch(base+'/api/status'+q).then(r=>r.json())).sessionInstruction.characters,2966);
     assert.equal((await fetch(base+'/api/status').then(r=>r.json())).sessionInstruction.active,false);
+    assert.deepEqual((await fetch(base+'/api/jobs/failed').then(r=>r.json())).jobs,[]);
+    const missingRetry=await fetch(base+'/api/jobs/1/retry',{method:'POST',headers:{'content-type':'application/json','origin':base},body:'{}'});
+    assert.equal(missingRetry.status,409,'Only failed jobs can be explicitly retried');
     assert.equal((await fetch(base+'/api/meaning-explorations').then(r=>r.json())).explorations[0].turn_count,1);
     assert.equal((await fetch(base+'/api/requests/'+start.request_id).then(r=>r.json())).turn,null);
     assert.equal((await fetch(base+'/api/history?exploration=unknown')).status,404);
