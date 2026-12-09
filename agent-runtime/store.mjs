@@ -1,5 +1,6 @@
 import {DatabaseSync} from 'node:sqlite';
 import {randomUUID} from 'node:crypto';
+import {ValidationError,NotFoundError,ConflictError} from './errors.mjs';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function withBlocks(row){if(!row)return row;const content_blocks=JSON.parse(row.assistant_blocks||'[]');if(!Array.isArray(content_blocks))throw Error('Invalid persisted assistant content blocks');const {assistant_blocks,...rest}=row;return {...rest,content_blocks};}
 export class Store {
@@ -14,6 +15,8 @@ export class Store {
       CREATE TABLE IF NOT EXISTS conversation_instructions(conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,content TEXT NOT NULL CHECK(length(trim(content))>0 AND length(content)<=16000),source_turn_id TEXT REFERENCES turns(id) ON DELETE SET NULL,version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS conversation_instruction_sources(conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,source_turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,created_at TEXT NOT NULL,PRIMARY KEY(conversation_id,source_turn_id));
       CREATE TABLE IF NOT EXISTS turn_requests(request_id TEXT PRIMARY KEY,turn_id TEXT NOT NULL UNIQUE REFERENCES turns(id) ON DELETE CASCADE);
+      CREATE TABLE IF NOT EXISTS idempotency_requests(request_id TEXT PRIMARY KEY,operation TEXT NOT NULL,request_json TEXT NOT NULL,result_json TEXT NOT NULL,created_at TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS idempotency_created ON idempotency_requests(created_at);
       CREATE TABLE IF NOT EXISTS background_jobs(id INTEGER PRIMARY KEY,turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,kind TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',attempts INTEGER NOT NULL DEFAULT 0,error TEXT,priority INTEGER NOT NULL DEFAULT 0, UNIQUE(turn_id,kind));
       CREATE TABLE IF NOT EXISTS long_memories(id INTEGER PRIMARY KEY AUTOINCREMENT,key TEXT NOT NULL,category TEXT NOT NULL CHECK(category IN ('fact','experience','subjective')),quote TEXT NOT NULL,source_turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)));
       CREATE UNIQUE INDEX IF NOT EXISTS one_active_memory_per_key ON long_memories(key) WHERE active=1;
@@ -93,6 +96,23 @@ export class Store {
   transaction(fn){
     this.db.exec('BEGIN IMMEDIATE');
     try{const r=fn();this.db.exec('COMMIT');return r;}catch(e){this.db.exec('ROLLBACK');throw e;}
+  }
+  idempotent(requestId,operation,input,action){
+    if(requestId===null||requestId===undefined)return action();
+    if(typeof requestId!=='string'||!UUID.test(requestId))throw new ValidationError('A valid Idempotency-Key header is required');
+    if(typeof operation!=='string'||!operation||typeof action!=='function')throw Error('Invalid idempotent operation contract');
+    const requestJson=JSON.stringify(input??null);
+    return this.transaction(()=>{
+      const previous=this.db.prepare('SELECT operation,request_json,result_json FROM idempotency_requests WHERE request_id=?').get(requestId);
+      if(previous){
+        if(previous.operation!==operation||previous.request_json!==requestJson)throw new ConflictError('Idempotency key was already used for a different request');
+        return JSON.parse(previous.result_json);
+      }
+      const result=action(),resultJson=JSON.stringify(result);
+      if(resultJson===undefined)throw Error('Idempotent operations must return a JSON value');
+      this.db.prepare('INSERT INTO idempotency_requests(request_id,operation,request_json,result_json,created_at) VALUES(?,?,?,?,?)').run(requestId,operation,requestJson,resultJson,new Date().toISOString());
+      return result;
+    });
   }
   conversations(){return this.db.prepare('SELECT * FROM conversations ORDER BY created_at,id').all();}
   createConversation(title='新会话'){if(typeof title!=='string'||!title.trim()||title.length>120)throw Error('Invalid title');const c={id:randomUUID(),title:title.trim(),created_at:new Date().toISOString()};this.db.prepare('INSERT INTO conversations VALUES(?,?,?)').run(c.id,c.title,c.created_at);return c;}
@@ -231,28 +251,30 @@ export class Store {
   }
   jobCounts(){return Object.fromEntries(this.db.prepare('SELECT status,COUNT(*) AS count FROM background_jobs GROUP BY status').all().map(r=>[r.status,r.count]));}
 
-  createLearningRecord(input){
-    if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(key=>!['topic','intention'].includes(key)))throw Error('Invalid learning record');
-    const topic=typeof input.topic==='string'?input.topic.trim():'';
-    const intention=typeof input.intention==='string'?input.intention.trim():'';
-    if(!topic||topic.length>160||intention.length>1000)throw Error('Invalid learning topic or intention');
-    const time=new Date().toISOString(),record={id:randomUUID(),topic,intention,notes:'',status:'active',created_at:time,updated_at:time,completed_at:null};
-    this.db.prepare('INSERT INTO learning_records(id,topic,intention,notes,status,created_at,updated_at,completed_at) VALUES(?,?,?,?,?,?,?,?)').run(record.id,record.topic,record.intention,record.notes,record.status,record.created_at,record.updated_at,record.completed_at);
-    return record;
+  createLearningRecord(input,requestId=null){
+    return this.idempotent(requestId,'learning.create',input,()=>{
+      if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(key=>!['topic','intention'].includes(key)))throw new ValidationError('Invalid learning record');
+      const topic=typeof input.topic==='string'?input.topic.trim():'';
+      const intention=typeof input.intention==='string'?input.intention.trim():'';
+      if(!topic||topic.length>160||intention.length>1000)throw new ValidationError('Invalid learning topic or intention');
+      const time=new Date().toISOString(),record={id:randomUUID(),topic,intention,notes:'',status:'active',created_at:time,updated_at:time,completed_at:null};
+      this.db.prepare('INSERT INTO learning_records(id,topic,intention,notes,status,created_at,updated_at,completed_at) VALUES(?,?,?,?,?,?,?,?)').run(record.id,record.topic,record.intention,record.notes,record.status,record.created_at,record.updated_at,record.completed_at);
+      return record;
+    });
   }
   learningRecords(limit=100){
     if(!Number.isInteger(limit)||limit<1||limit>200)throw Error('Invalid learning record limit');
     return this.db.prepare('SELECT * FROM learning_records ORDER BY created_at DESC,id DESC LIMIT ?').all(limit).map(row=>({...row}));
   }
   updateLearningRecord(id,input){
-    if(typeof id!=='string'||!id||!input||typeof input!=='object'||Array.isArray(input))throw Error('Invalid learning record update');
+    if(typeof id!=='string'||!id||!input||typeof input!=='object'||Array.isArray(input))throw new ValidationError('Invalid learning record update');
     const before=this.db.prepare('SELECT * FROM learning_records WHERE id=?').get(id);
-    if(!before)throw Error('Learning record not found');
-    if(Object.keys(input).some(key=>!['notes','status','intention'].includes(key)))throw Error('Unexpected learning record field');
+    if(!before)throw new NotFoundError('Learning record not found');
+    if(Object.keys(input).some(key=>!['notes','status','intention'].includes(key)))throw new ValidationError('Unexpected learning record field');
     const notes=Object.hasOwn(input,'notes')?input.notes:before.notes;
     const status=Object.hasOwn(input,'status')?input.status:before.status;
     const intention=Object.hasOwn(input,'intention')?input.intention:before.intention;
-    if(typeof intention!=='string'||intention.length>1000||typeof notes!=='string'||notes.length>4000||!['active','paused','completed'].includes(status))throw Error('Invalid learning record update');
+    if(typeof intention!=='string'||intention.length>1000||typeof notes!=='string'||notes.length>4000||!['active','paused','completed'].includes(status))throw new ValidationError('Invalid learning record update');
     const time=new Date().toISOString(),completedAt=status==='completed'?(before.completed_at||time):null;
     this.db.prepare('UPDATE learning_records SET notes=?,status=?,intention=?,updated_at=?,completed_at=? WHERE id=?').run(notes,status,intention,time,completedAt,id);
     return {...this.db.prepare('SELECT * FROM learning_records WHERE id=?').get(id)};
@@ -261,28 +283,32 @@ export class Store {
     if(typeof id!=='string'||!id)throw Error('Invalid learning record ID');
     return this.db.prepare('DELETE FROM learning_records WHERE id=?').run(id).changes>0;
   }
-  createPracticeRecord(input){
-    if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(key=>!['kind','title','duration_seconds','completed_seconds','note'].includes(key)))throw Error('Invalid practice record');
-    const kind=input.kind??'meditation',title=typeof input.title==='string'?input.title.trim():'';
-    const duration=input.duration_seconds,completed=input.completed_seconds,note=input.note??'';
-    if(!['meditation','mindfulness','breathing'].includes(kind)||!title||title.length>120||!Number.isSafeInteger(duration)||duration<1||duration>3600||!Number.isSafeInteger(completed)||completed<1||completed>duration||typeof note!=='string'||note.length>1000)throw Error('Invalid practice record');
-    const time=new Date().toISOString(),record={id:randomUUID(),kind,title,duration_seconds:duration,completed_seconds:completed,note,created_at:time,completed_at:time};
-    this.db.prepare('INSERT INTO practice_records(id,kind,title,duration_seconds,completed_seconds,note,created_at,completed_at) VALUES(?,?,?,?,?,?,?,?)').run(record.id,record.kind,record.title,record.duration_seconds,record.completed_seconds,record.note,record.created_at,record.completed_at);
-    return record;
+  createPracticeRecord(input,requestId=null){
+    return this.idempotent(requestId,'practice.create',input,()=>{
+      if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(key=>!['kind','title','duration_seconds','completed_seconds','note'].includes(key)))throw new ValidationError('Invalid practice record');
+      const kind=input.kind??'meditation',title=typeof input.title==='string'?input.title.trim():'';
+      const duration=input.duration_seconds,completed=input.completed_seconds,note=input.note??'';
+      if(!['meditation','mindfulness','breathing'].includes(kind)||!title||title.length>120||!Number.isSafeInteger(duration)||duration<1||duration>3600||!Number.isSafeInteger(completed)||completed<1||completed>duration||typeof note!=='string'||note.length>1000)throw new ValidationError('Invalid practice record');
+      const time=new Date().toISOString(),record={id:randomUUID(),kind,title,duration_seconds:duration,completed_seconds:completed,note,created_at:time,completed_at:time};
+      this.db.prepare('INSERT INTO practice_records(id,kind,title,duration_seconds,completed_seconds,note,created_at,completed_at) VALUES(?,?,?,?,?,?,?,?)').run(record.id,record.kind,record.title,record.duration_seconds,record.completed_seconds,record.note,record.created_at,record.completed_at);
+      return record;
+    });
   }
   practiceRecords(limit=100){
     if(!Number.isInteger(limit)||limit<1||limit>200)throw Error('Invalid practice record limit');
     return this.db.prepare('SELECT * FROM practice_records ORDER BY created_at DESC,id DESC LIMIT ?').all(limit).map(row=>({...row}));
   }
-  createFragment(input){
-    if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['text','source_turn_id','source_role','record_kind'].includes(k)))throw Error('Invalid fragment');
-    const text=typeof input.text==='string'?input.text.trim():'',role=input.source_role??'note',source=input.source_turn_id??null;
-    if(!text||text.length>4000||!['note','user','assistant'].includes(role))throw Error('Invalid fragment');
-    if(role==='note'?source!==null:typeof source!=='string'||!this.turn(source))throw Error('Invalid fragment source');
-    const kind=input.record_kind??'fragment';
-    if(!['fragment','review'].includes(kind))throw Error('Invalid record kind');
-    if(kind==='review'&&(role!=='assistant'||!this.turn(source)?.conversation_id?.startsWith('workspace:review:')))throw Error('Invalid review source');
-    return this.insertPersonalRecord({text,source_turn_id:source,source_role:role,record_kind:kind,title:kind==='review'?'阶段回顾':''});
+  createFragment(input,requestId=null){
+    return this.idempotent(requestId,'fragment.create',input,()=>{
+      if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['text','source_turn_id','source_role','record_kind'].includes(k)))throw new ValidationError('Invalid fragment');
+      const text=typeof input.text==='string'?input.text.trim():'',role=input.source_role??'note',source=input.source_turn_id??null;
+      if(!text||text.length>4000||!['note','user','assistant'].includes(role))throw new ValidationError('Invalid fragment');
+      if(role==='note'?source!==null:typeof source!=='string'||!this.turn(source))throw new ValidationError('Invalid fragment source');
+      const kind=input.record_kind??'fragment';
+      if(!['fragment','review'].includes(kind))throw new ValidationError('Invalid record kind');
+      if(kind==='review'&&(role!=='assistant'||!this.turn(source)?.conversation_id?.startsWith('workspace:review:')))throw new ValidationError('Invalid review source');
+      return this.insertPersonalRecord({text,source_turn_id:source,source_role:role,record_kind:kind,title:kind==='review'?'阶段回顾':''});
+    });
   }
   insertPersonalRecord({text,source_turn_id=null,source_role='note',record_kind='fragment',title=''}){
     const time=new Date().toISOString(),record={id:randomUUID(),text,source_turn_id,source_role,created_at:time,updated_at:time,record_kind,title};
@@ -297,9 +323,9 @@ export class Store {
     return this.db.prepare('SELECT * FROM personal_fragments ORDER BY created_at DESC,id DESC').all().map(row=>({...row}));
   }
   updateFragment(id,input){
-    if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).length!==1||typeof input.text!=='string'||!input.text.trim()||input.text.trim().length>4000)throw Error('Invalid fragment');
+    if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).length!==1||typeof input.text!=='string'||!input.text.trim()||input.text.trim().length>4000)throw new ValidationError('Invalid fragment');
     const changed=this.db.prepare('UPDATE personal_fragments SET text=?,updated_at=? WHERE id=?').run(input.text.trim(),new Date().toISOString(),id);
-    if(!changed.changes)throw Error('Fragment not found');
+    if(!changed.changes)throw new NotFoundError('Fragment not found');
     return {...this.db.prepare('SELECT * FROM personal_fragments WHERE id=?').get(id)};
   }
   deleteFragment(id){return this.db.prepare('DELETE FROM personal_fragments WHERE id=?').run(id).changes>0;}
@@ -316,13 +342,13 @@ export class Store {
     if(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='goal_dimensions'").get())this.db.exec('DROP TABLE goal_dimensions');
   }
   updateLifeCompass(input){
-    if(!input||Object.keys(input).length!==1||!Array.isArray(input.dimensions)||input.dimensions.length!==5)throw Error('Invalid compass');
+    if(!input||Object.keys(input).length!==1||!Array.isArray(input.dimensions)||input.dimensions.length!==5)throw new ValidationError('Invalid compass');
     const allowed=[null,'少量','适中','较多','重心'];
     const dimensions=input.dimensions.map((d,i)=>{
-      if(!d||Object.keys(d).some(k=>!['id','name','aspiration','current','note'].includes(k))||d.id!==i+1||typeof d.name!=='string'||!d.name.trim()||d.name.trim().length>24||!allowed.includes(d.aspiration)||!allowed.includes(d.current)||typeof d.note!=='string'||d.note.length>1000)throw Error('Invalid compass dimension');
+      if(!d||Object.keys(d).some(k=>!['id','name','aspiration','current','note'].includes(k))||d.id!==i+1||typeof d.name!=='string'||!d.name.trim()||d.name.trim().length>24||!allowed.includes(d.aspiration)||!allowed.includes(d.current)||typeof d.note!=='string'||d.note.length>1000)throw new ValidationError('Invalid compass dimension');
       return {id:d.id,name:d.name.trim(),aspiration:d.aspiration,current:d.current,note:d.note.trim()};
     });
-    if(new Set(dimensions.map(d=>d.name)).size!==5)throw Error('Duplicate dimension');
+    if(new Set(dimensions.map(d=>d.name)).size!==5)throw new ValidationError('Duplicate dimension');
     this.db.prepare('INSERT INTO life_compass VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET dimensions=excluded.dimensions,updated_at=excluded.updated_at').run(JSON.stringify(dimensions),new Date().toISOString());
     return this.lifeCompass();
   }
