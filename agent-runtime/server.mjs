@@ -147,7 +147,7 @@ createServer(async(req,res)=>{
     // Keep later deletions serialized; this request still awaits and reports the original operation.
     agent.tail=operation.catch(()=>{});
     try{await operation;return json(res,200,{deleted:true});}
-    catch{return json(res,500,{error:conversationDeleted?'Chat deleted; image file cleanup is pending':'Unable to clear daily chat',deleted:conversationDeleted});}
+    catch(error){console.error('[api] clear daily chat failed',error);return json(res,500,{error:conversationDeleted?'Chat deleted; image file cleanup is pending':'Unable to clear daily chat',deleted:conversationDeleted});}
   }
   if(req.method==='GET'&&p==='/api/life-compass')return json(res,200,compassPayload());
   if(req.method==='PUT'&&p==='/api/life-compass'){
