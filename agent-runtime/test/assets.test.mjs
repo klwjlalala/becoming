@@ -117,3 +117,13 @@ test('legacy image asset rows are backfilled to their owning turns',()=>{
     }finally{store.close();}
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
+
+
+test('corrupt persisted content blocks fail loudly instead of becoming an empty block list',()=>{
+  const store=new Store(':memory:');
+  try{
+    const turn=store.append('hello','world');
+    store.db.prepare('UPDATE turns SET assistant_blocks=? WHERE id=?').run('{invalid-json',turn.id);
+    assert.throws(()=>store.turn(turn.id),SyntaxError);
+  }finally{store.close();}
+});
