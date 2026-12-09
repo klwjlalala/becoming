@@ -69,7 +69,7 @@ test('three-space product APIs persist goals, learning, practice and past record
     const dimensions=compass.data.dimensions.map((d,i)=>i===0?{...d,name:'自由创造',current:'适中',aspiration:'重心',note:'自己定义的方向'}:d);
     assert.equal((await jsonRequest(base,'/api/life-compass','PUT',{dimensions})).response.status,200);
     assert.equal((await jsonRequest(base,'/api/life-compass','PUT',{dimensions:dimensions.map(d=>({...d,current:99}))})).response.status,400);
-    assert.equal((await jsonRequest(base,'/api/goals/999999/dimension','PUT',{dimension_id:1})).response.status,400);
+    assert.equal((await jsonRequest(base,'/api/goals/999999/dimension','PUT',{dimension_id:1})).response.status,404);
     assert.equal((await jsonRequest(base,'/api/goals/'+goal.id+'/dimension','PUT',{dimension_id:9})).response.status,400);
     assert.equal((await jsonRequest(base,'/api/goals/'+goal.id+'/dimension','PUT',{dimension_id:1})).response.status,200);
     assert.equal((await jsonRequest(base,'/api/life-compass')).data.links[0].goal_id,goal.id);
