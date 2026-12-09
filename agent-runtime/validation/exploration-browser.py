@@ -741,11 +741,18 @@ def main():
                         # Seed real persisted turns via the Store, not synthetic
                         # DOM elements, to cover the normal API pagination path.
                         subprocess.run(["node", "--input-type=module", "-e", """
+                            import {randomUUID} from 'node:crypto';
                             import {Store} from './agent-runtime/store.mjs';
+                            import {AssetStore} from './agent-runtime/assets.mjs';
                             const store=new Store(process.argv[1]);
+                            const assets=new AssetStore(store,process.argv[1]+'.assets');
+                            const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/xj8AAAAASUVORK5CYII=','base64');
                             for(let i=0;i<95;i++){
-                                const blocks=i===94?[{type:'image',asset_id:'scroll-test-image',alt:'延迟加载图片'}]:[];
-                                store.append('长会话消息 '+i,('这是一条用于长会话滚动测试的回复。'.repeat(20)+'\\n\\n').repeat(3),[],'default',null,null,blocks);
+                                if(i===94){
+                                    const batchId=randomUUID(),asset=assets.save(png,'image/png',{batchId});
+                                    const blocks=[{type:'image',asset_id:asset.id,alt:'延迟加载图片'}];
+                                    store.append('长会话消息 '+i,('这是一条用于长会话滚动测试的回复。'.repeat(20)+'\\n\\n').repeat(3),[],'default',null,null,blocks,batchId);
+                                }else store.append('长会话消息 '+i,('这是一条用于长会话滚动测试的回复。'.repeat(20)+'\\n\\n').repeat(3),[]);
                             }
                             store.close();
                         """, env["BECOMING_LOCAL_DB"]], cwd=ROOT, check=True)
