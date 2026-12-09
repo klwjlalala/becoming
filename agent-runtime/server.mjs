@@ -26,6 +26,9 @@ const growthPath=resolve(process.env.BECOMING_LOCAL_GROWTH_DB||path+'.growth.sql
 if(growthPath===path)throw Error('Growth and transcript databases must be separate');
 mkdirSync(dirname(growthPath),{recursive:true});
 const growth=new GrowthTools(gateway,new GrowthStore(growthPath));
+const goalDimensionMigration=growth.store.importGoalDimensions(store.legacyGoalDimensions());
+store.dropLegacyGoalDimensions();
+if(goalDimensionMigration.orphaned.length)console.warn('[migration] Dropped orphaned goal dimension links',goalDimensionMigration.orphaned);
 const capabilities=registerDefaultCapabilities({registry:new CapabilityRegistry(),growth,gateway,assetStore});
 const agent=new Agent(store,gateway,{memory,understanding,growth,capabilities,assetStore});
 const jobHandlers={},disabledJobKinds=[];
@@ -119,12 +122,7 @@ createServer(async(req,res)=>{
     try{await body(req);await gateway.complete([{role:'user',content:'Reply OK.'}],{signal:AbortSignal.timeout(15000)});return json(res,200,{ok:true});}
     catch{return json(res,200,{ok:false});}
   }
-  const compassPayload=()=>{
-    const data=store.lifeCompass();
-    // Growth and personal data live in separate SQLite files. Ignore links
-    // to deleted goals (including deletions performed by the agent).
-    return {...data,links:data.links.filter(link=>{try{growth.store.goal(link.goal_id);return true;}catch{return false;}})};
-  };
+  const compassPayload=()=>({...store.lifeCompass(),links:growth.store.goalDimensions()});
   if(req.method==='GET'&&p==='/api/local-data/export'){
     try{
       const payload={format:'becoming-text-export-v1',exported_at:new Date().toISOString(),conversations:store.conversations().map(conversation=>({...conversation,turns:store.history(-1,conversation.id)})),goals:growth.store.db.prepare('SELECT * FROM growth_items ORDER BY id').all(),learning_records:store.db.prepare('SELECT * FROM learning_records ORDER BY created_at').all(),practice_records:store.db.prepare('SELECT * FROM practice_records ORDER BY created_at').all(),fragments:store.fragments(),life_compass:compassPayload(),memories:memory?.list()||[],understanding:understanding?.list().map(claim=>understanding.payload(claim))||[]};
@@ -153,7 +151,7 @@ createServer(async(req,res)=>{
       const id=Number(goalDimensionMatch[1]),input=await body(req);
       growth.store.goal(id);
       if(!input||Object.keys(input).length!==1||!Object.hasOwn(input,'dimension_id'))throw Error('Invalid goal dimension');
-      store.setGoalDimension(id,input.dimension_id);
+      growth.store.setGoalDimension(id,input.dimension_id);
       return json(res,200,compassPayload());
     }catch{return json(res,400,{error:'Invalid goal or dimension'});}
   }
