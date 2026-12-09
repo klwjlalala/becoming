@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {randomUUID} from 'node:crypto';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-function withBlocks(row){if(!row)return row;let content_blocks=[];try{const parsed=JSON.parse(row.assistant_blocks||'[]');if(Array.isArray(parsed))content_blocks=parsed;}catch{}const {assistant_blocks,...rest}=row;return {...rest,content_blocks};}
+function withBlocks(row){if(!row)return row;const content_blocks=JSON.parse(row.assistant_blocks||'[]');if(!Array.isArray(content_blocks))throw Error('Invalid persisted assistant content blocks');const {assistant_blocks,...rest}=row;return {...rest,content_blocks};}
 export class Store {
   constructor(path){
     this.db=new DatabaseSync(path);
@@ -50,8 +50,7 @@ export class Store {
         updated_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS personal_fragments_created ON personal_fragments(created_at DESC,id DESC);
-      CREATE TABLE IF NOT EXISTS life_compass(id INTEGER PRIMARY KEY CHECK(id=1),dimensions TEXT NOT NULL,updated_at TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS goal_dimensions(goal_id INTEGER PRIMARY KEY,dimension_id INTEGER NOT NULL CHECK(dimension_id BETWEEN 1 AND 5));`);
+      CREATE TABLE IF NOT EXISTS life_compass(id INTEGER PRIMARY KEY CHECK(id=1),dimensions TEXT NOT NULL,updated_at TEXT NOT NULL);`);
 
     if(!this.db.prepare('PRAGMA table_info(turns)').all().some(c=>c.name==='conversation_id'))this.db.exec("ALTER TABLE turns ADD COLUMN conversation_id TEXT NOT NULL DEFAULT 'default'");
     if(!this.db.prepare('PRAGMA table_info(turns)').all().some(c=>c.name==='assistant_blocks'))this.db.exec("ALTER TABLE turns ADD COLUMN assistant_blocks TEXT NOT NULL DEFAULT '[]'");
@@ -307,7 +306,14 @@ export class Store {
   lifeCompass(){
     const row=this.db.prepare('SELECT dimensions,updated_at FROM life_compass WHERE id=1').get();
     const dimensions=row?JSON.parse(row.dimensions):['热爱与创造','深度关系','身心能量','认知视野','现实立足'].map((name,index)=>({id:index+1,name,aspiration:null,current:null,note:''}));
-    return {dimensions,updated_at:row?.updated_at??null,links:this.db.prepare('SELECT goal_id,dimension_id FROM goal_dimensions ORDER BY goal_id').all()};
+    return {dimensions,updated_at:row?.updated_at??null,links:[]};
+  }
+  legacyGoalDimensions(){
+    const exists=this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='goal_dimensions'").get();
+    return exists?this.db.prepare('SELECT goal_id,dimension_id FROM goal_dimensions ORDER BY goal_id').all():[];
+  }
+  dropLegacyGoalDimensions(){
+    if(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='goal_dimensions'").get())this.db.exec('DROP TABLE goal_dimensions');
   }
   updateLifeCompass(input){
     if(!input||Object.keys(input).length!==1||!Array.isArray(input.dimensions)||input.dimensions.length!==5)throw Error('Invalid compass');
@@ -318,12 +324,6 @@ export class Store {
     });
     if(new Set(dimensions.map(d=>d.name)).size!==5)throw Error('Duplicate dimension');
     this.db.prepare('INSERT INTO life_compass VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET dimensions=excluded.dimensions,updated_at=excluded.updated_at').run(JSON.stringify(dimensions),new Date().toISOString());
-    return this.lifeCompass();
-  }
-  setGoalDimension(goalId,dimensionId){
-    if(!Number.isSafeInteger(goalId)||goalId<1||!(dimensionId===null||Number.isInteger(dimensionId)&&dimensionId>=1&&dimensionId<=5))throw Error('Invalid goal dimension');
-    if(dimensionId===null)this.db.prepare('DELETE FROM goal_dimensions WHERE goal_id=?').run(goalId);
-    else this.db.prepare('INSERT INTO goal_dimensions VALUES(?,?) ON CONFLICT(goal_id) DO UPDATE SET dimension_id=excluded.dimension_id').run(goalId,dimensionId);
     return this.lifeCompass();
   }
   close(){this.db.close();}
