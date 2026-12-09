@@ -36,7 +36,7 @@ const jobHandlers={},disabledJobKinds=[];
 if(memory)jobHandlers['long_memory.extract']=id=>memory.extract(id);else disabledJobKinds.push('long_memory.extract');
 if(understanding)jobHandlers['personal_understanding.process']=id=>understanding.processTurn(id);else disabledJobKinds.push('personal_understanding.process');
 const worker=new BackgroundWorker(store,jobHandlers,{disabledKinds:disabledJobKinds});
-setInterval(()=>{worker.tick().catch(()=>console.error('Background worker tick failed'));},1000).unref();
+setInterval(()=>{worker.tick().catch(error=>console.error('Background worker tick failed',error));},1000).unref();
 const assets=new Map([['/',['text/html; charset=utf-8','index.html']],['/app.js',['text/javascript; charset=utf-8','app.js']],['/product.js',['text/javascript; charset=utf-8','product.js']],['/style.css',['text/css; charset=utf-8','style.css']]]);
 function json(res,status,body){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(body));}
 function apiFailure(res,error,fallback){
@@ -282,8 +282,8 @@ createServer(async(req,res)=>{
   if(req.method==='PATCH'&&claimMatch){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
     if(!understanding)return json(res,503,{error:'Personal understanding is disabled'});
-    try{const input=await body(req);if(!input||Object.keys(input).some(key=>!['version','action','content'].includes(key)))throw Error();const claim=understanding.userReview(claimMatch[1],input);return json(res,200,{claim:claim?understanding.payload(claim):null});}
-    catch{return json(res,409,{error:'理解已变化，或修订内容不符合要求，请重新读取后尝试'});}
+    try{const input=await body(req);if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(key=>!['version','action','content'].includes(key)))throw new ValidationError('Invalid personal understanding review');const claim=understanding.userReview(claimMatch[1],input);return json(res,200,{claim:claim?understanding.payload(claim):null});}
+    catch(error){return apiFailure(res,error,'Unable to update personal understanding');}
   }
   if(req.method==='GET'&&p==='/api/jobs')return json(res,200,{jobs:store.jobs()});
   if(req.method==='POST'&&p==='/api/chat/stream'){
