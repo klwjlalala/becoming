@@ -253,6 +253,7 @@ function renderAssistantContent(container,text,blocks=[]){
 }
 function openFragmentEditor({text='',source_role='note',source_turn_id=null,id=null,record_kind='fragment'}={}){
   const dialog=$('fragment-dialog'),form=$('fragment-form'),input=$('fragment-text'),button=form.querySelector('[type=submit]');
+  if(!id)delete form.dataset.idempotencyKey;
   if(dialog.open||button.disabled)return;
   $('fragment-heading').textContent=id?(record_kind==='review'?'编辑回顾':record_kind==='goal_closure'?'编辑结语':'编辑片段'):record_kind==='review'?'留存这次回顾':source_role==='note'?'随手一念':'留存为片段';
   $('fragment-source').textContent=record_kind==='review'?'来自历史回看 · 整理为一份阶段小结':record_kind==='goal_closure'?'来自目标收尾时的个人结语':source_role==='assistant'?'源自一次回应 · 可整理后留存':source_role==='user'?'源自你的表达 · 可整理后留存':'只记录此刻的想法，不发起对话';
@@ -262,7 +263,9 @@ function openFragmentEditor({text='',source_role='note',source_turn_id=null,id=n
     if(!content||content.length>4000){toast('请输入 1–4000 字的片段');return;}
     button.disabled=true;
     try{
-      await api('/api/fragments'+(id?'/'+encodeURIComponent(id):''),{method:id?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(id?{text:content}:{text:content,source_role,source_turn_id,record_kind})});
+      const idempotencyKey=id?null:(form.dataset.idempotencyKey||(form.dataset.idempotencyKey=crypto.randomUUID()));
+      const headers={'Content-Type':'application/json'};if(idempotencyKey)headers['Idempotency-Key']=idempotencyKey;
+      await api('/api/fragments'+(id?'/'+encodeURIComponent(id):''),{method:id?'PATCH':'POST',headers,body:JSON.stringify(id?{text:content}:{text:content,source_role,source_turn_id,record_kind})});
       dialog.close();toast('已记入过去');window.dispatchEvent(new Event('becoming:fragments-changed'));
     }catch(error){toast(error.message);}finally{button.disabled=false;}
   };
