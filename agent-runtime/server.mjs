@@ -53,6 +53,7 @@ async function body(req){
   try{return JSON.parse(data);}catch{throw new ValidationError('Invalid JSON body');}
 }
 createServer(async(req,res)=>{
+  try{
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Content-Security-Policy',"default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
   if(req.headers.host!==host||(req.headers.origin&&req.headers.origin!=='http://'+host))return json(res,403,{error:'Forbidden origin'});
@@ -313,4 +314,9 @@ createServer(async(req,res)=>{
     return;
   }
   return json(res,404,{error:'Not found'});
+  }catch(error){
+    if(res.destroyed||res.writableEnded)return;
+    if(res.headersSent){console.error('[http] request failed after response headers were sent',error);res.end();return;}
+    return apiFailure(res,error,'Internal server error');
+  }
 }).listen(port,'127.0.0.1',()=>console.log('Becoming AI friend: http://'+host));
