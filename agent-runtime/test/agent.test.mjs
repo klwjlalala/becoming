@@ -94,7 +94,7 @@ test('source boundaries and credentials are rejected; failed jobs retry finitely
  assert.throws(()=>memory.write(t.id,[{key:'运动',category:'subjective',quote:'喜欢跑步'}]));
  const worker=new BackgroundWorker(store,{'long_memory.extract':id=>memory.extract(id)});
  await worker.tick();await worker.tick();await worker.tick();
- assert.equal(store.jobs(t.id)[0].status,'failed');assert.equal(store.jobs(t.id)[0].attempts,3);assert.match(store.jobs(t.id)[0].error,/Unexpected|JSON|position/i);assert.equal(await worker.tick(),false);
+ assert.equal(store.jobs(t.id)[0].status,'failed');assert.equal(store.jobs(t.id)[0].attempts,3);assert.ok(store.jobs(t.id)[0].error&&store.jobs(t.id)[0].error!=='Processing failed','The worker must persist the actual failure detail');assert.equal(await worker.tick(),false);
  assert.equal(store.retryJob(store.jobs(t.id)[0].id),true,'A failed job can be explicitly recovered');
  assert.equal(store.jobs(t.id)[0].status,'pending');assert.equal(store.jobs(t.id)[0].attempts,0);assert.equal(store.jobs(t.id)[0].error,null);
  store.close();

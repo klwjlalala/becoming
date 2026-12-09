@@ -268,6 +268,7 @@ export class Agent{
         const kinds=[];if(!instructionUpdate&&this.memory)kinds.push('long_memory.extract');if(!instructionUpdate&&this.understanding)kinds.push({kind:'personal_understanding.process',priority:isUrgent(text)?10:0});
         if(this.memory&&EXPLICIT.test(text))answer=answer.trim()+'\n\n这条记忆已进入后台整理队列，当前尚未确认写入完成。';
         turn=this.store.append(text,answer.trim(),kinds,conversationId,requestId,instructionUpdate?{content:instructionUpdate}:null,contentBlocks,assetBatchId);
+        this.assetStore?.discardBatch(assetBatchId);
       }catch(error){
         this.growth?.cancel(conversationId);
         if(this.assetStore){

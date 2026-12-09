@@ -49,7 +49,9 @@ export class AssetStore{
   discardBatch(batchId){
     if(typeof batchId!=='string'||!UUID.test(batchId))throw Error('Invalid asset batch ID');
     this.store.db.prepare('UPDATE assets SET pending_delete=1,batch_id=NULL WHERE batch_id=? AND turn_id IS NULL AND pending_delete=0').run(batchId);
-    return this.cleanupPendingDeletes();
+    const removed=this.cleanupPendingDeletes();
+    this.cleanupUntrackedFiles();
+    return removed;
   }
   cleanupPendingDeletes(){
     const rows=this.store.db.prepare('SELECT id,file_name,mime_type FROM assets WHERE pending_delete=1 ORDER BY id').all();
@@ -63,7 +65,7 @@ export class AssetStore{
   }
   cleanupUntrackedFiles(){
     const tracked=new Set(this.store.db.prepare('SELECT file_name FROM assets').all().map(row=>row.file_name));
-    const pattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(?:png|jpg|webp)$/i;
+    const pattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:png|jpg|webp)$/i;
     for(const fileName of readdirSync(this.directory))if(pattern.test(fileName)&&!tracked.has(fileName)){
       try{unlinkSync(join(this.directory,fileName));}catch(error){if(error.code!=='ENOENT')throw error;}
     }

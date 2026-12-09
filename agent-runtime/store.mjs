@@ -199,9 +199,16 @@ export class Store {
     const values=[...new Set(kinds)];if(!values.length)return 0;
     return this.db.prepare("UPDATE background_jobs SET status='pending',error=NULL WHERE status='paused' AND kind IN ("+values.map(()=>'?').join(',')+")").run(...values).changes;
   }
-  retryJob(id){
+  retryJob(id,availableKinds=null){
     if(!Number.isSafeInteger(id)||id<1)throw Error('Invalid job ID');
-    return this.db.prepare("UPDATE background_jobs SET status='pending',attempts=0,error=NULL WHERE id=? AND status='failed'").run(id).changes===1;
+    if(availableKinds!==null&&(!Array.isArray(availableKinds)||availableKinds.some(kind=>typeof kind!=='string'||!kind)))throw Error('Invalid available job kinds');
+    return this.transaction(()=>{
+      const job=this.db.prepare("SELECT kind FROM background_jobs WHERE id=? AND status='failed'").get(id);
+      if(!job)return false;
+      const enabled=availableKinds===null||availableKinds.includes(job.kind);
+      const status=enabled?'pending':'paused',error=enabled?null:'Feature disabled';
+      return this.db.prepare('UPDATE background_jobs SET status=?,attempts=0,error=? WHERE id=? AND status=\'failed\'').run(status,error,id).changes===1;
+    });
   }
   claim(availableKinds=null){
     if(availableKinds!==null&&(!Array.isArray(availableKinds)||availableKinds.some(kind=>typeof kind!=='string'||!kind)))throw Error('Invalid available job kinds');
