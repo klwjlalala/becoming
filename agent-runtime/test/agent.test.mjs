@@ -151,3 +151,19 @@ test('background worker fails fast when a queued job kind has no declared handle
     assert.throws(()=>new BackgroundWorker(store,{}),/no enabled or disabled handler configuration/i);
   }finally{store.close();}
 });
+
+
+test('retrieval failures are visible as a degraded but usable reply',async()=>{
+  const store=new Store(':memory:');
+  try{
+    const memory={retrieve:async()=>{throw Error('memory database unavailable');},context:()=>''};
+    const understanding={retrieve:async()=>{throw Error('understanding database unavailable');},context:()=>'',resolve:()=>[]};
+    const agent=new Agent(store,{complete:async()=> '这是基于当前消息给出的回答。'},{memory,understanding});
+    const turn=await agent.reply('请结合你对我的长期了解给我建议。');
+    assert.match(turn.assistant,/没能完整调取我们之前聊过的背景/);
+    assert.match(turn.assistant,/没能完整读取之前形成的个人认识/);
+    assert.equal(turn.event.context_degraded,true);
+    assert.deepEqual(turn.event.errors,['memory_retrieve_failed','understanding_retrieve_failed']);
+    assert.equal(store.history(1)[0].assistant,turn.assistant,'The degraded-state notice must survive history reload');
+  }finally{store.close();}
+});

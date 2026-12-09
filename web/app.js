@@ -481,6 +481,7 @@ async function runRequest(text,requestId,group,assistant,context=null){
     await loadHistory({scroll:true});
     void updateStatus();
     if(turn.pending_growth)toast('有一项变更等待你确认');
+    if(turn.event?.context_degraded)toast('本轮回复可能缺少部分个人历史背景');
   }catch(error){
     const saved=await api('/api/requests/'+encodeURIComponent(requestId)).catch(()=>({turn:null}));
     if(saved.turn)await loadHistory({scroll:true});
