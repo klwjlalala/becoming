@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync,existsSync,readdirSync} from 'node:fs';
+import {mkdtempSync,rmSync,existsSync,readdirSync,writeFileSync} from 'node:fs';
+import {DatabaseSync} from 'node:sqlite';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Store} from '../store.mjs';
@@ -23,8 +24,8 @@ test('AssetStore persists and validates local image assets',()=>{
     assert.deepEqual(loaded.buffer,png);
     assert.equal(assets.get('../escape'),null);
     assert.equal(assets.read('00000000-0000-0000-0000-000000000000'),null);
-    assert.throws(()=>assets.save(Buffer.from('not an image'),'image/png'));
-    assert.throws(()=>assets.save(png,'image/svg+xml'));
+    assert.throws(()=>assets.save(Buffer.from('not an image'),'image/png',{batchId}));
+    assert.throws(()=>assets.save(png,'image/svg+xml',{batchId}));
   }finally{store.close();rmSync(dir,{recursive:true,force:true});}
 });
 
@@ -52,21 +53,25 @@ test('message visual blocks and image assets survive a SQLite process restart',(
 });
 
 
-test('conversation deletion marks owned assets for durable cleanup',()=>{
-  const dir=mkdtempSync(join(tmpdir(),'becoming-asset-delete-')),store=new Store(':memory:');
+test('conversation deletion survives restart and durably removes owned image files',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'becoming-asset-delete-')),dbPath=join(dir,'agent.sqlite3'),assetDir=join(dir,'assets');
+  let store=new Store(dbPath);
   try{
-    const assets=new AssetStore(store,dir),batchId='33333333-3333-4333-8333-333333333333';
+    const assets=new AssetStore(store,assetDir),batchId='33333333-3333-4333-8333-333333333333';
     const saved=assets.save(png,'image/png',{batchId});
     const blocks=[{type:'image',asset_id:saved.id,alt:'delete me'}];
     store.append('draw','done',[],'default',null,null,blocks,batchId);
-    const file=join(dir,saved.id+'.png');assert.equal(existsSync(file),true);
+    const file=join(assetDir,saved.id+'.png');assert.equal(existsSync(file),true);
     store.deleteConversation('default');
     assert.equal(assets.read(saved.id),null,'Deleted conversation assets must immediately become inaccessible');
     assert.equal(store.db.prepare('SELECT pending_delete FROM assets WHERE id=?').get(saved.id).pending_delete,1);
-    assert.equal(assets.cleanupPendingDeletes(),1);
-    assert.equal(existsSync(file),false);
+    store.close();
+    store=new Store(dbPath);
+    const restoredAssets=new AssetStore(store,assetDir);
+    assert.equal(restoredAssets.read(saved.id),null);
+    assert.equal(existsSync(file),false,'Pending file deletion must complete on startup recovery');
     assert.equal(store.db.prepare('SELECT COUNT(*) AS count FROM assets').get().count,0);
-  }finally{store.close();rmSync(dir,{recursive:true,force:true});}
+  }finally{try{store.close();}catch{}rmSync(dir,{recursive:true,force:true});}
 });
 
 test('failed agent turns discard staged image assets',async()=>{
@@ -89,4 +94,26 @@ test('failed agent turns discard staged image assets',async()=>{
     assert.equal(store.db.prepare('SELECT COUNT(*) AS count FROM assets').get().count,0);
     assert.deepEqual(readdirSync(dir),[]);
   }finally{store.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+
+test('legacy image asset rows are backfilled to their owning turns',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'becoming-asset-migration-')),dbPath=join(dir,'agent.sqlite3'),assetDir=join(dir,'assets');
+  const assetId='55555555-5555-4555-8555-555555555555',fileName=assetId+'.png',turnId='legacy-turn';
+  try{
+    const legacy=new DatabaseSync(dbPath);
+    legacy.exec("CREATE TABLE conversations(id TEXT PRIMARY KEY,title TEXT NOT NULL,created_at TEXT NOT NULL); INSERT INTO conversations VALUES('default','长期会话',CURRENT_TIMESTAMP);");
+    legacy.exec("CREATE TABLE turns(id TEXT PRIMARY KEY,user TEXT NOT NULL,assistant TEXT NOT NULL,assistant_blocks TEXT NOT NULL DEFAULT '[]',created_at TEXT NOT NULL,conversation_id TEXT NOT NULL DEFAULT 'default' REFERENCES conversations(id) ON DELETE CASCADE);");
+    legacy.exec("CREATE TABLE assets(id TEXT PRIMARY KEY,file_name TEXT NOT NULL UNIQUE,mime_type TEXT NOT NULL,size_bytes INTEGER NOT NULL,created_at TEXT NOT NULL);");
+    legacy.prepare('INSERT INTO turns(id,user,assistant,assistant_blocks,created_at,conversation_id) VALUES(?,?,?,?,?,?)').run(turnId,'draw','done',JSON.stringify([{type:'image',asset_id:assetId,alt:'legacy'}]),new Date().toISOString(),'default');
+    legacy.prepare('INSERT INTO assets(id,file_name,mime_type,size_bytes,created_at) VALUES(?,?,?,?,?)').run(assetId,fileName,'image/png',png.length,new Date().toISOString());
+    legacy.close();
+    mkdirSync(assetDir,{recursive:true});writeFileSync(join(assetDir,fileName),png);
+    const store=new Store(dbPath);
+    try{
+      const assets=new AssetStore(store,assetDir);
+      assert.deepEqual(assets.read(assetId).buffer,png,'Legacy image metadata must be associated before orphan cleanup');
+      assert.equal(store.db.prepare('SELECT turn_id FROM assets WHERE id=?').get(assetId).turn_id,turnId);
+    }finally{store.close();}
+  }finally{rmSync(dir,{recursive:true,force:true});}
 });
