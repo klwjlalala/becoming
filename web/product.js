@@ -4086,7 +4086,7 @@ window.addEventListener('becoming:collect-reply', async event => {
         const learningForm = stage.querySelector('.learning-update-form');
         if (!learningForm || learningForm.dataset.id !== learning.id) throw Error('学习工作台已变化');
         const previous = learningForm.elements.notes.value;
-        const isMergedFull = initialText !== text;
+        const isMergedFull = (initialText !== text) || (Boolean(previous.trim()) && content.includes(previous.trim()));
         const combined = isMergedFull ? content : [previous, content].filter(Boolean).join('\n\n');
         if (combined.length > 4000) throw Error('笔记总长度超过 4000 字，请缩短收录内容');
         learningForm.elements.notes.value = combined;

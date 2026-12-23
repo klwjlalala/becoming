@@ -220,7 +220,7 @@ def run_product_case(browser, base):
         expect(page.locator("#stop-button")).to_be_hidden()
         page.get_by_role("button",name="收进笔记").last.click()
         expect(page.locator("#record-edit-dialog")).to_be_visible()
-        page.locator("#record-edit-text").fill("已理解 Promise 与 async/await\n\n补充的一条说明")
+        page.locator("#record-edit-text").fill("补充的一条说明")
         page.locator("#record-edit-form button[type=submit]").click()
         expect(page.locator("#record-edit-dialog")).to_be_hidden()
         page.locator("#chat-return").click()
