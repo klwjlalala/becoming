@@ -117,3 +117,59 @@ test('per-turn product context stays hidden from the transcript and expires afte
  assert.throws(()=>agent.reply('invalid context','default',{context:{unexpected:'not allowed'}}));
  store.close();
 });
+
+test('bounded review context can disable personal retrieval explicitly',async()=>{
+ const store=new Store(':memory:'),calls=[];
+ let retrievals=0;
+ const memory={store,lastSearch:null,retrieve:async()=>{retrievals++;return [{id:'old-memory'}];},context:()=> '不应注入的旧记忆'};
+ const understanding={store,lastSearch:null,retrieve:async()=>{retrievals++;return [{id:'old-claim'}];},context:()=> '不应注入的旧理解'};
+ const agent=new Agent(store,{complete:async messages=>{calls.push(messages);return '好的';}},{memory,understanding});
+ const turn=await agent.reply('请只根据这段时间的记录回看。','default',{context:{instruction:'只使用本轮资料。',data:{period:'本周'},disable_memory:true,disable_understanding:true}});
+ assert.equal(retrievals,0);
+ assert.ok(!calls[0][0].content.includes('不应注入的旧记忆'));
+ assert.ok(!calls[0][0].content.includes('不应注入的旧理解'));
+ assert.ok(calls[0][0].content.includes('本轮明确关闭长期记忆检索'));
+ assert.ok(calls[0][0].content.includes('本轮明确关闭动态个人理解检索'));
+ assert.deepEqual(turn.event.retrieved_memory_ids,[]);
+ assert.deepEqual(turn.event.retrieved_claim_ids,[]);
+ assert.deepEqual(turn.event.memory_search,{query_mode:'disabled',suppression_reason:'turn_context'});
+ assert.deepEqual(turn.event.understanding_search,{query_mode:'disabled',suppression_reason:'turn_context'});
+ assert.throws(()=>agent.reply('invalid policy','default',{context:{disable_memory:'yes'}}));
+ store.close();
+});
+
+test('chat replies accept long messages beyond 16000 characters',async()=>{
+ const store=new Store(':memory:');
+ const agent=new Agent(store,{complete:async()=> '收到长文本'});
+ const longInput='这是一段很长的输入内容。'.repeat(2000);
+ assert.ok(longInput.length>16000);
+ const turn=await agent.reply(longInput);
+ assert.equal(turn.assistant,'收到长文本');
+ assert.equal(store.history()[0].user.length,longInput.length);
+ store.close();
+});
+
+test('replyStream reports thinking and executing statuses during capability loop',async()=>{
+ const store=new Store(':memory:');
+ const {CapabilityRegistry}=await import('../capabilities/registry.mjs');
+ const registry=new CapabilityRegistry();
+ registry.register({
+   name:'echo_tool',description:'Echo test tool',category:'test',exposure:'always',
+   parameters:{type:'object',properties:{value:{type:'string'}},required:['value'],additionalProperties:false},
+   handler:async args=>({echoed:args.value})
+ });
+ let round=0;
+ const model={
+   completeStructured:async()=>{
+     round++;
+     if(round===1)return {text:'',tool_calls:[{id:'call-1',type:'function',function:{name:'echo_tool',arguments:'{"value":"hi"}'}}],streamed:false};
+     return {text:'执行完成了',tool_calls:[],streamed:false};
+   }
+ };
+ const statuses=[];
+ const agent=new Agent(store,model,{capabilities:registry});
+ const turn=await agent.replyStream('请测试工具','default',{onStatus:s=>statuses.push(s.phase)});
+ assert.equal(turn.assistant,'执行完成了');
+ assert.deepEqual(statuses,['thinking','executing','thinking']);
+ store.close();
+});

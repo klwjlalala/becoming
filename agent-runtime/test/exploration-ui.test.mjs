@@ -38,3 +38,30 @@ test('failed exploration creation restores buttons and permits retry with detach
   await h.newExploration();
   assert.equal(h.calls.length,2);
 });
+
+test('chat tool modals share split-pane frosted workspace layout and empty states with archive modal',()=>{
+  const html=readFileSync(new URL('../../web/index.html',import.meta.url),'utf8');
+  for(const id of ['search-dialog','exploration-dialog','schedule-dialog','archive-modal']){
+    const pattern=new RegExp(`<dialog[^>]*class="[^"]*archive-modal[^"]*"[^>]*id="${id}"`);
+    assert.match(html,pattern,`${id} should use shared archive-modal frosted split-pane shell`);
+  }
+  for(const requiredId of [
+    'search-modal-expand','search-detail-view','search-empty-view','search-detail-jump','search-detail-copy',
+    'exploration-modal-expand','exploration-detail-view','exploration-empty-view','exploration-detail-body','exploration-continue',
+    'schedule-modal-expand','schedule-detail-view','schedule-create-form','schedule-empty-view','schedule-empty-new'
+  ]){
+    assert.match(html,new RegExp(`id="${requiredId}"`),`missing modal element #${requiredId}`);
+  }
+  // Ensure exploration transcript fetch bypasses active workspace scene query injection.
+  assert.match(source,/rawApi\('\/api\/history\?exploration='\+encodeURIComponent/);
+  // Ensure schedule form captures form element before await to avoid null event.currentTarget.
+  assert.match(source,/const form=event\.currentTarget;[\s\S]*?form\.reset\(\)/);
+});
+
+test('product shell preserves active module across page reloads without forcing future',()=>{
+  const productSource=readFileSync(new URL('../../web/product.js',import.meta.url),'utf8');
+  assert.match(productSource,/function syncModuleUrl\(mode,section=state\.section\)/);
+  assert.match(productSource,/localStorage\.setItem\('becoming-space','chat'\)/);
+  assert.match(productSource,/params\.has\('chat'\)\|\|\(!requestedSection&&savedSpace==='chat'\)/);
+  assert.match(productSource,/if\(!state\.sectionRendered\)\{showSection\(state\.section\);return;\}/);
+});

@@ -6,26 +6,26 @@
   <meta name="theme-color" content="#F7F9FC">
   <meta name="description" content="一个以你真实生活为中心，支持自我探索、学习、实践与回顾的个人成长空间。">
   <title>成为更好的自己</title>
-  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231677FF'/%3E%3Cg fill='none' stroke='%23FFFFFF' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round' transform='translate(4 4)'%3E%3Cpath d='M12 21v-8'/%3E%3Cpath d='M12 13C6 13 4 9 4 5c4 0 8 2 8 8Z'/%3E%3Cpath d='M12 15c0-5 3-8 8-9 0 5-2 9-8 9Z'/%3E%3C/g%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css?v=20261223-1">
+  <link rel="stylesheet" href="/modules.css?v=20261223-1">
 </head>
 <body>
   <div class="app-shell">
     <header class="app-header">
-      <a class="brand" href="/" aria-label="成为更好的自己首页">
-        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21v-8"/><path d="M12 13C6 13 4 9 4 5c4 0 8 2 8 8Z"/><path d="M12 15c0-5 3-8 8-9 0 5-2 9-8 9Z"/></svg></span>
-        <span class="brand-copy"><strong>成为更好的自己</strong></span>
-      </a>
-      <div class="chat-back-area" hidden><button id="chat-return" type="button">← 返回</button><button id="exploration-back" type="button" hidden>返回聊聊</button></div>
-      <nav class="primary-nav" aria-label="人生时间维度">
-        <button class="nav-item" type="button" data-nav="future" aria-label="未来">未来</button>
-        <button class="nav-item" type="button" data-nav="now" aria-label="现在">现在</button>
-        <button class="nav-item" type="button" data-nav="past" aria-label="过去">过去</button>
-      </nav>
-      <div id="chat-context-label" class="chat-context-label" hidden></div>
+      <div class="header-left">
+        <a class="brand" href="/" aria-label="成为更好的自己首页">
+          <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21v-8"/><path d="M12 13C6 13 4 9 4 5c4 0 8 2 8 8Z"/><path d="M12 15c0-5 3-8 8-9 0 5-2 9-8 9Z"/></svg></span>
+          <span class="brand-copy"><strong>成为更好的自己</strong><span class="brand-subtitle">个人成长空间</span></span>
+        </a>
+        <div class="chat-back-area" hidden>
+          <button id="chat-return" type="button">← 返回</button>
+          <button id="exploration-back" type="button" hidden>返回聊聊</button>
+        </div>
+        <div id="chat-context-label" class="chat-context-label" hidden></div>
+      </div>
       <div class="header-actions">
-        <button class="header-icon-button" id="search-open" type="button" aria-label="搜索聊天记录" title="搜索聊天记录" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg></button>
-        <button class="header-text-button" id="exploration-open" type="button" hidden>探索记录</button>
-        <button class="global-chat-button" id="global-chat-button" type="button">聊聊</button>
+        <button class="focus-mini-pill" id="focus-mini-pill" type="button" hidden aria-label="返回专注计时"><span class="focus-mini-dot" aria-hidden="true"></span><span class="focus-mini-text">专注中 25:00</span></button>
         <button class="header-icon-button" id="theme-toggle" type="button" aria-label="切换深色模式" title="切换外观">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 15.5A8.5 8.5 0 0 1 8.5 3.5 8.5 8.5 0 1 0 20.5 15.5Z"/></svg>
         </button>
@@ -35,80 +35,739 @@
       </div>
     </header>
 
+    <aside class="app-sidebar" aria-label="主导航侧边栏">
+      <div class="icon-rail">
+        <nav class="primary-nav" aria-label="主空间导航">
+          <button class="rail-btn global-chat-button" id="global-chat-button" type="button" aria-label="随时聊聊" title="随时聊聊">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 9 9 0 0 1-4-.9L3 21l1.9-4.6a9 9 0 0 1-.9-4A8.5 8.5 0 0 1 12.5 4H13a8.5 8.5 0 0 1 8 7.5Z"/></svg>
+            <span class="rail-label">聊聊</span>
+            <span class="chat-unread-dot" id="chat-unread-dot" hidden aria-hidden="true"></span>
+          </button>
+          <button class="rail-btn nav-item" type="button" data-nav="future" aria-label="方向与目标" title="未来 · 方向与目标">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m15.2 8.8-2 4.4-4.4 2 2-4.4 4.4-2Z"/></svg>
+            <span class="rail-label">未来</span>
+          </button>
+          <button class="rail-btn nav-item" type="button" data-nav="now" aria-label="进行中的学习与练习" title="现在 · 学习与练习">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M4.8 12h14.4M12 3.5c2.1 2.3 3.1 5.1 3.1 8.5S14.1 18.2 12 20.5C9.9 18.2 8.9 15.4 8.9 12S9.9 5.8 12 3.5Z"/></svg>
+            <span class="rail-label">现在</span>
+          </button>
+          <button class="rail-btn nav-item" type="button" data-nav="past" aria-label="回顾记录与变化" title="过去 · 回顾与复盘">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H20v16H7.5A2.5 2.5 0 0 0 5 21.5v-16Z"/><path d="M5 5.5v16M9 7h7m-7 4h7"/></svg>
+            <span class="rail-label">过去</span>
+          </button>
+        </nav>
+      </div>
+    </aside>
+
     <main class="main-panel">
       <div class="connection-warning" id="connection-warning" role="status" hidden>本地服务暂不可用</div>
 
 
       <section class="product-stage" id="product-stage" aria-live="polite"></section>
       <section class="chat-stage" id="chat-stage" aria-label="长期聊天" hidden>
-        <div class="history-toolbar">
-          <button class="load-older" id="load-older" type="button" hidden>↑ 查看更早的消息</button>
-          <div class="demo-notice" id="demo-notice" hidden><span>示例体验</span> 以下内容为虚构数据，不会写入你的真实记录<button id="demo-exit" type="button">退出示例</button></div>
-        </div>
-        <div class="history" id="history" aria-live="polite" aria-relevant="additions text">
-          <section class="welcome" id="welcome">
-            <h2>聊聊</h2>
-            <p class="welcome-description" hidden></p>
-            <div class="meaning-intro" id="meaning-intro">
-              <strong>一起认识自己</strong>
-              <p>通过四个阶段的深度交流，探索生活中的意义，获得专属的《个人意义设计手册》。约二三十分钟，可随时暂停或跳过。</p>
-              <div><button class="search-submit" id="meaning-first" type="button">开始人生意义探索</button><button class="demo-link" id="meaning-skip" type="button">以后再说</button></div>
-            </div>
-            <div class="starter-prompts" aria-label="可选的聊天开场">
-              <button type="button" data-prompt="最近发生了一件小事，我想和你聊聊。">最近发生了一件小事</button>
-              <button type="button" data-prompt="我最近有点迷茫，想梳理一下自己的想法。">我有些事情想不明白</button>
-              <button type="button" data-prompt="我想更了解自己，但不知道从哪里开始。">我想更了解自己</button>
-            </div>
-            <button class="demo-link" id="demo-open" type="button">先看看一段示例对话</button>
-          </section>
-        </div>
-        <form class="composer" id="chat-form">
-          <div class="composer-shell">
-            <textarea id="message" rows="1" maxlength="16000" placeholder="聊聊此刻的想法…" aria-label="输入消息"></textarea>
-            <div class="composer-footer">
-              
-              <div class="composer-controls">
-                <span class="char-count" id="char-count">0 / 16000</span>
-                <button class="stop-button" id="stop-button" type="button" hidden>停止回复</button>
-                <button class="send-button" id="send-button" type="submit" disabled aria-label="发送消息"><span>发送</span><span aria-hidden="true">↑</span></button>
+        <nav class="chat-archive-dock" id="chat-archive-dock" aria-label="聊天成果分类入口">
+          <div class="archive-dock-group">
+            <button class="archive-dock-btn" type="button" data-archive-category="all" title="全部聊天成果" aria-label="查看全部聊天成果">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg>
+              <span class="archive-dock-label">全部</span>
+              <span class="archive-dock-badge" data-archive-badge="all" hidden>0</span>
+            </button>
+            <button class="archive-dock-btn" type="button" data-archive-category="idea" title="想法卡片" aria-label="查看想法卡片">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.8 10.6c.7.6 1.2 1.4 1.3 2.4h5c.1-1 .6-1.8 1.3-2.4A6 6 0 0 0 12 3Z"/></svg>
+              <span class="archive-dock-label">想法</span>
+              <span class="archive-dock-badge" data-archive-badge="idea" hidden>0</span>
+            </button>
+            <button class="archive-dock-btn" type="button" data-archive-category="plan" title="方案卡片" aria-label="查看方案卡片">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="4.5" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="4.5" cy="18" r="1.2" fill="currentColor" stroke="none"/></svg>
+              <span class="archive-dock-label">方案</span>
+              <span class="archive-dock-badge" data-archive-badge="plan" hidden>0</span>
+            </button>
+            <button class="archive-dock-btn" type="button" data-archive-category="insight" title="洞察卡片" aria-label="查看洞察卡片">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2 2-5Z"/><path d="M18.5 16l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2Z"/></svg>
+              <span class="archive-dock-label">洞察</span>
+              <span class="archive-dock-badge" data-archive-badge="insight" hidden>0</span>
+            </button>
+            <button class="archive-dock-btn" type="button" data-archive-category="decision" title="结论卡片" aria-label="查看结论卡片">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m8.8 12.2 2.2 2.2 4.5-4.6"/></svg>
+              <span class="archive-dock-label">结论</span>
+              <span class="archive-dock-badge" data-archive-badge="decision" hidden>0</span>
+            </button>
+            <button class="archive-dock-btn" type="button" data-archive-category="note" title="笔记卡片" aria-label="查看笔记卡片">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4.5A2 2 0 0 1 8 2.5h8.5A2 2 0 0 1 18.5 4.5v15a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-15Z"/><path d="M9.5 8h5.5M9.5 12h5.5M9.5 16h3.5"/></svg>
+              <span class="archive-dock-label">笔记</span>
+              <span class="archive-dock-badge" data-archive-badge="note" hidden>0</span>
+            </button>
+          </div>
+          <div class="archive-dock-divider" aria-hidden="true"></div>
+          <button class="archive-dock-btn archive-dock-add" id="archive-dock-new" type="button" title="手动新建成果卡片" aria-label="手动新建成果卡片">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            <span class="archive-dock-label">新建</span>
+          </button>
+        </nav>
+        <div class="chat-main-pane" id="chat-main-pane">
+          <div class="chat-corner-actions" aria-label="聊天快捷工具">
+            <button class="chat-corner-btn" id="search-open" type="button" aria-label="搜索聊天记录" title="搜索聊天记录" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg><span class="chat-corner-label">搜索</span></button>
+            <button class="chat-corner-btn" id="exploration-open" type="button" aria-label="探索记录" title="人生意义探索记录" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.2 5.4L20 10.5l-5.8 2.1L12 18l-2.2-5.4L4 10.5l5.8-2.1L12 3Z"/></svg><span class="chat-corner-label">探索</span></button>
+            <button class="chat-corner-btn" id="schedule-open" type="button" aria-label="定时任务" title="定时任务与监听" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.6 1.6"/><path d="M9 2.5h6M12 2.5V5"/></svg><span class="chat-corner-label">定时</span><span class="chat-corner-badge" id="schedule-active-badge" hidden>0</span></button>
+          </div>
+          <div class="history-toolbar">
+            <button class="load-older" id="load-older" type="button" hidden>↑ 查看更早的消息</button>
+            <div class="demo-notice" id="demo-notice" hidden><span>示例体验</span> 以下内容为虚构数据，不会写入你的真实记录<button id="demo-exit" type="button">退出示例</button></div>
+          </div>
+          <div class="history" id="history" aria-live="polite" aria-relevant="additions text">
+            <section class="welcome" id="welcome">
+              <h2>聊聊</h2>
+              <p class="welcome-description" hidden></p>
+              <div class="meaning-intro" id="meaning-intro">
+                <strong>一起认识自己</strong>
+                <p>通过四个阶段的深度交流，探索生活中的意义，获得专属的《个人意义设计手册》。约二三十分钟，可随时暂停或跳过。</p>
+                <div><button class="search-submit" id="meaning-first" type="button">开始人生意义探索</button><button class="demo-link" id="meaning-skip" type="button">以后再说</button></div>
+              </div>
+              <div class="starter-prompts" aria-label="可选的聊天开场">
+                <button type="button" data-prompt="最近发生了一件小事，我想和你聊聊。">最近发生了一件小事</button>
+                <button type="button" data-prompt="我最近有点迷茫，想梳理一下自己的想法。">我有些事情想不明白</button>
+                <button type="button" data-prompt="我想更了解自己，但不知道从哪里开始。">我想更了解自己</button>
+              </div>
+              <button class="demo-link" id="demo-open" type="button">先看看一段示例对话</button>
+            </section>
+          </div>
+          <button class="scroll-bottom-btn" id="scroll-bottom-btn" type="button" aria-label="回到底部" title="回到底部" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6.5 13.5 12 19l5.5-5.5"/></svg>
+          </button>
+          <form class="composer" id="chat-form">
+            <div class="composer-shell">
+              <textarea id="message" rows="1" placeholder="聊聊此刻的想法…" aria-label="输入消息"></textarea>
+              <div class="composer-footer">
+                <div class="composer-tools" id="composer-tools">
+                  <button class="composer-scene-btn" id="learning-merge-notes-btn" type="button" hidden aria-label="AI 提炼本轮合并进笔记" title="AI 提炼本轮对话要点并合并进学习笔记">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.4L18.2 9l-4.4 1.8L12 15.2l-1.8-4.4L5.8 9l4.4-1.6L12 3Z"/><path d="M5 19h14"/></svg>
+                    <span>AI 提炼本轮合并进笔记</span>
+                  </button>
+                </div>
+                <div class="composer-controls">
+                  <div class="model-control" id="model-control">
+                    <input type="hidden" id="model-select" value="">
+                    <input type="hidden" id="reasoning-select" value="high">
+                    <button class="model-trigger" id="model-trigger" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-popover" title="切换模型与思考深度">
+                      <span class="model-trigger-name" id="model-trigger-name">默认模型</span>
+                      <span class="model-trigger-sep" aria-hidden="true">·</span>
+                      <span class="model-trigger-effort" id="model-trigger-effort" data-effort="high">深度思考</span>
+                      <svg class="model-trigger-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+                    </button>
+                    <div class="model-popover" id="model-popover" role="dialog" aria-label="模型与思考深度设置" hidden>
+                      <div class="model-popover-main" id="model-popover-main">
+                        <div class="model-popover-head">
+                          <button class="model-popover-icon-btn" id="reasoning-quick-low" type="button" title="切换为快速响应（低思考深度）" aria-label="切换为快速响应">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4.5 13.5h6.5L10 22l9.5-12h-6.5L13 2Z"/></svg>
+                            <span class="model-popover-icon-caption">快速</span>
+                          </button>
+                          <div class="model-popover-center">
+                            <div class="model-popover-effort-title" id="popover-effort-title" data-effort="high">思考深度：高 · 深度思考</div>
+                            <button class="model-popover-model-btn" id="popover-model-entry" type="button" aria-label="选择对话模型">
+                              <span id="popover-model-name">默认模型</span>
+                              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 6.5 5.5 5.5-5.5 5.5"/></svg>
+                            </button>
+                          </div>
+                          <button class="model-popover-icon-btn" id="model-popover-reset" type="button" title="恢复默认模型与深度思考" aria-label="恢复默认设置">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>
+                            <span class="model-popover-icon-caption">重置</span>
+                          </button>
+                        </div>
+                        <div class="effort-slider-wrap">
+                          <div class="effort-slider" id="effort-slider" role="slider" tabindex="0" aria-label="思考强度" aria-valuemin="0" aria-valuemax="2" aria-valuenow="2" aria-valuetext="高 · 深度思考" data-effort="high">
+                            <div class="effort-slider-track">
+                              <div class="effort-slider-fill" id="effort-slider-fill"></div>
+                              <div class="effort-slider-dots" aria-hidden="true">
+                                <span class="effort-slider-dot" data-stop="0"></span>
+                                <span class="effort-slider-dot" data-stop="1"></span>
+                                <span class="effort-slider-dot" data-stop="2"></span>
+                              </div>
+                            </div>
+                            <div class="effort-slider-thumb" id="effort-slider-thumb" aria-hidden="true"></div>
+                          </div>
+                          <div class="effort-slider-labels" role="group" aria-label="思考强度档位">
+                            <button type="button" class="effort-step-btn" data-effort="low">低 · 快速</button>
+                            <button type="button" class="effort-step-btn" data-effort="medium">中 · 均衡</button>
+                            <button type="button" class="effort-step-btn" data-effort="high">高 · 深度</button>
+                          </div>
+                        </div>
+                      </div>
+                      <div class="model-popover-list-view" id="model-popover-list-view" hidden>
+                        <div class="model-list-header">
+                          <button class="model-list-back" id="model-list-back" type="button" aria-label="返回思考强度设置">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6.5-5.5 5.5 5.5 5.5"/></svg>
+                            <span>选择模型</span>
+                          </button>
+                          <span class="model-list-effort-pill" id="model-list-effort-pill">深度 · 高</span>
+                        </div>
+                        <div class="model-list-items" id="model-list-items" role="listbox" aria-label="可用模型列表"></div>
+                      </div>
+                    </div>
+                  </div>
+                  <button class="stop-button" id="stop-button" type="button" aria-label="停止回复" title="停止回复" hidden>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/></svg>
+                  </button>
+                  <button class="send-button" id="send-button" type="submit" disabled aria-label="发送消息" title="发送消息">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6.5 10.5 12 5l5.5 5.5"/></svg>
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-          
-        </form>
+          </form>
+        </div>
       </section>
       <div class="toast" id="toast" role="status" aria-live="polite"></div>
     </main>
   </div>
 
-  <dialog class="search-dialog" id="search-dialog">
-    <form class="search-panel" id="search-form">
-      <div class="dialog-heading">
-        <div><h2>搜索聊天记录</h2></div>
-        <button class="dialog-close" id="search-close" type="button" aria-label="关闭">×</button>
+  <dialog class="search-dialog archive-modal chat-workspace-modal search-workspace-modal" id="search-dialog" aria-label="搜索聊天记录">
+    <div class="archive-modal-panel">
+      <header class="archive-modal-topbar">
+        <div class="archive-modal-title-row">
+          <h2>搜索聊天记录</h2>
+          <span class="archive-count-pill" id="search-count" hidden>0</span>
+        </div>
+        <div class="archive-modal-topbar-actions">
+          <button class="archive-topbar-btn" id="search-modal-expand" type="button" aria-label="展开全屏" title="展开 / 还原">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+          </button>
+          <button class="archive-topbar-btn" id="search-close" type="button" aria-label="关闭" title="关闭">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <form class="search-bar-form" id="search-form">
+        <label class="search-bar-input-wrap">
+          <span aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg></span>
+          <input id="search-query" type="search" maxlength="120" placeholder="输入关键词搜索聊天记录…" autocomplete="off">
+        </label>
+        <div class="search-bar-dates" role="group" aria-label="日期范围筛选">
+          <input id="search-from" type="date" aria-label="开始日期" title="开始日期">
+          <span class="search-date-sep" aria-hidden="true">至</span>
+          <input id="search-to" type="date" aria-label="结束日期" title="结束日期">
+        </div>
+        <button class="archive-tool-pill is-primary search-bar-submit" type="submit">搜索</button>
+      </form>
+
+      <div class="archive-workspace search-workspace-body">
+        <aside class="archive-sidebar-pane" aria-label="搜索结果列表">
+          <div class="search-list-header">
+            <span class="search-sidebar-summary" id="search-summary">搜索结果</span>
+            <button class="search-reset-btn" id="search-reset-btn" type="button" hidden>清空</button>
+          </div>
+          <div class="archive-sidebar-list" id="search-results" role="listbox" aria-live="polite">
+            <div class="archive-sidebar-empty">输入关键词后将在此列出匹配记录</div>
+          </div>
+        </aside>
+
+        <section class="archive-main-pane">
+          <div class="archive-main-view" id="search-detail-view" hidden>
+            <div class="archive-main-toolbar">
+              <div class="archive-toolbar-group">
+                <span class="workspace-toolbar-badge" id="search-detail-match">对话片段</span>
+                <span class="archive-detail-meta" id="search-detail-meta"></span>
+              </div>
+              <div class="archive-toolbar-group archive-toolbar-right">
+                <button class="archive-tool-pill" id="search-detail-copy" type="button">复制回复</button>
+                <button class="archive-tool-pill is-primary" id="search-detail-jump" type="button">定位到原对话</button>
+              </div>
+            </div>
+            <div class="archive-main-surface archive-detail-scroll" id="search-detail-surface">
+              <div class="workspace-turn-block is-user">
+                <div class="workspace-turn-label">你的消息</div>
+                <div class="workspace-turn-user-text" id="search-detail-user"></div>
+              </div>
+              <div class="workspace-turn-block is-assistant">
+                <div class="workspace-turn-label">智能体回复</div>
+                <div class="archive-detail-body" id="search-detail-assistant"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="archive-main-view" id="search-empty-view">
+            <div class="archive-main-toolbar">
+              <div class="archive-toolbar-group">
+                <span class="archive-editor-heading" id="search-empty-toolbar-label">检索说明</span>
+              </div>
+            </div>
+            <div class="archive-main-surface workspace-empty-surface">
+              <div class="workspace-empty-card">
+                <span class="workspace-empty-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>
+                </span>
+                <h3 class="workspace-empty-title" id="search-empty-title">搜索当前会话的聊天记录</h3>
+                <p class="workspace-empty-desc" id="search-empty-desc">在上方输入关键词或限定起止日期，选中左侧结果即可在此预览完整问答，并一键定位回原对话位置。</p>
+                <div class="workspace-empty-tags" id="search-empty-tags">
+                  <span>支持关键词匹配</span>
+                  <span>支持起止日期筛选</span>
+                  <span>按 Enter 快速搜索</span>
+                </div>
+                <button class="archive-tool-pill" id="search-clear-filters" type="button" hidden>清空日期筛选</button>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
-      <label class="search-input-wrap"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg></span><input id="search-query" type="search" maxlength="120" placeholder="搜索关键词…" autocomplete="off"></label>
-      <div class="date-filters">
-        <label>开始日期<input id="search-from" type="date"></label>
-        <label>结束日期<input id="search-to" type="date"></label>
-        <button class="search-submit" type="submit">搜索</button>
-      </div>
-      <div class="search-summary" id="search-summary">支持关键词和日期范围搜索</div>
-      <div class="search-results" id="search-results"></div>
-    </form>
-  </dialog>
-  <dialog class="search-dialog" id="exploration-dialog">
-    <div class="search-panel">
-      <div class="dialog-heading"><div><h2>人生意义探索</h2></div><button class="dialog-close" id="exploration-close" type="button" aria-label="关闭">×</button></div>
-      <p>每次探索独立保存，可以继续上一次，也可以重新开始。</p>
-      <button class="search-submit" id="exploration-new" type="button">开始新的探索</button>
-      <div class="search-results" id="exploration-list" aria-live="polite"></div>
     </div>
   </dialog>
-  <dialog class="search-dialog" id="settings-dialog"><div class="search-panel"><div class="dialog-heading"><h2>设置</h2><button class="dialog-close" id="settings-close" type="button" aria-label="关闭">×</button></div><section class="settings-section"><h3>模型服务</h3><p id="settings-model-status" role="status">正在读取状态…</p><button class="secondary-button" id="settings-model-test" type="button">测试模型连接</button><small>测试仅发送一条简短测试消息，可能消耗少量模型额度。</small></section><section class="settings-section"><h3>隐私与数据</h3><p>对话保存在本地；生成回复时，相关内容会发送至你配置的模型服务。</p><a class="focus-link" href="/api/local-data/export" download="becoming-text-data.json">导出本地文字记录（JSON） ↓</a><small>包括会话文字、成长记录、主动留存的片段、当前记忆与个人理解，不含图片附件本体或模型密钥。</small><button class="text-button danger-text" id="settings-clear-chat" type="button">清空日常聊聊记录</button><small>可能同时删除仅来源于该会话的记忆与理解；其他工作台记录及主动留存的片段不会被清空。此操作不可撤销。</small></section></div></dialog>
-  <dialog class="search-dialog" id="record-edit-dialog"><form class="search-panel" id="record-edit-form"><div class="dialog-heading"><h2>编辑记录</h2><button class="dialog-close" id="record-edit-close" type="button" aria-label="关闭">×</button></div><textarea id="record-edit-text" rows="4" maxlength="2000" aria-label="记录内容" required></textarea><button class="search-submit" type="submit">保存修改</button></form></dialog>
-  <dialog class="search-dialog" id="fragment-dialog"><form class="search-panel" id="fragment-form"><div class="dialog-heading"><h2 id="fragment-heading">留存为片段</h2><button class="dialog-close" id="fragment-close" type="button" aria-label="关闭">×</button></div><p class="fragment-source" id="fragment-source"></p><textarea id="fragment-text" rows="6" maxlength="4000" aria-label="片段内容" required></textarea><button class="search-submit" type="submit">记入过去</button></form></dialog>
-  <script type="module" src="/app.js"></script>
-  <script type="module" src="/product.js"></script>
+
+  <dialog class="search-dialog archive-modal chat-workspace-modal exploration-workspace-modal" id="exploration-dialog" aria-label="人生意义探索">
+    <div class="archive-modal-panel">
+      <header class="archive-modal-topbar">
+        <div class="archive-modal-title-row">
+          <h2>人生意义探索</h2>
+          <span class="archive-count-pill" id="exploration-count" hidden>0</span>
+        </div>
+        <div class="archive-modal-topbar-actions">
+          <button class="archive-topbar-btn" id="exploration-modal-expand" type="button" aria-label="展开全屏" title="展开 / 还原">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+          </button>
+          <button class="archive-topbar-btn" id="exploration-close" type="button" aria-label="关闭" title="关闭">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="archive-workspace">
+        <aside class="archive-sidebar-pane" aria-label="探索记录列表">
+          <button class="archive-sidebar-new" id="exploration-new" type="button">+ 开始新的探索</button>
+          <div class="archive-sidebar-list" id="exploration-list" role="listbox" aria-live="polite"></div>
+        </aside>
+
+        <section class="archive-main-pane">
+          <div class="archive-main-view" id="exploration-detail-view" hidden>
+            <div class="archive-main-toolbar">
+              <div class="archive-toolbar-group">
+                <span class="workspace-toolbar-badge" id="exploration-detail-status">探索记录</span>
+                <span class="archive-detail-meta" id="exploration-detail-meta"></span>
+              </div>
+              <div class="archive-toolbar-group archive-toolbar-right">
+                <button class="archive-tool-pill is-primary" id="exploration-continue" type="button">进入继续探索</button>
+              </div>
+            </div>
+            <div class="archive-main-surface archive-detail-scroll">
+              <div class="exploration-detail-header">
+                <h3 class="archive-detail-title" id="exploration-detail-title">人生意义探索</h3>
+                <p class="exploration-detail-subtitle" id="exploration-detail-subtitle"></p>
+              </div>
+              <div class="exploration-transcript" id="exploration-detail-body" aria-live="polite"></div>
+            </div>
+          </div>
+
+          <div class="archive-main-view" id="exploration-empty-view">
+            <div class="archive-main-toolbar">
+              <div class="archive-toolbar-group">
+                <span class="archive-editor-heading" id="exploration-empty-toolbar-label">探索介绍</span>
+              </div>
+            </div>
+            <div class="archive-main-surface workspace-empty-surface">
+              <div class="workspace-empty-card">
+                <span class="workspace-empty-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="M12 3l2.2 5.4L20 10.5l-5.8 2.1L12 18l-2.2-5.4L4 10.5l5.8-2.1L12 3Z"/></svg>
+                </span>
+                <h3 class="workspace-empty-title" id="exploration-empty-title">开启你的第一次人生意义探索</h3>
+                <p class="workspace-empty-desc" id="exploration-empty-desc">通过四个阶段的深度交流，从日常生活出发梳理价值与方向，最终沉淀为专属的《个人意义设计手册》。每次探索独立保存，随时可暂停或回顾。</p>
+                <div class="workspace-empty-tags" id="exploration-empty-tags">
+                  <span>约 20–30 分钟</span>
+                  <span>每次独立保存</span>
+                  <span>可随时暂停继续</span>
+                </div>
+                <button class="archive-tool-pill is-primary" id="exploration-empty-action" type="button">开始新的探索</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="search-dialog archive-modal chat-workspace-modal schedule-workspace-modal" id="schedule-dialog" aria-label="定时任务">
+    <div class="archive-modal-panel">
+      <header class="archive-modal-topbar">
+        <div class="archive-modal-title-row">
+          <h2>定时任务</h2>
+          <span class="archive-count-pill" id="schedule-count" hidden>0</span>
+        </div>
+        <div class="archive-modal-topbar-actions">
+          <button class="archive-topbar-btn" id="schedule-modal-expand" type="button" aria-label="展开全屏" title="展开 / 还原">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+          </button>
+          <button class="archive-topbar-btn" id="schedule-close" type="button" aria-label="关闭" title="关闭">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="archive-workspace">
+        <aside class="archive-sidebar-pane" aria-label="定时任务列表">
+          <button class="archive-sidebar-new" id="schedule-new-toggle" type="button">+ 新建定时任务</button>
+          <div class="archive-sidebar-list" id="schedule-list" role="listbox" aria-live="polite"></div>
+        </aside>
+
+        <section class="archive-main-pane">
+          <div class="archive-main-view" id="schedule-detail-view" hidden>
+            <div class="archive-main-toolbar">
+              <div class="archive-toolbar-group">
+                <span class="schedule-pill is-enabled" id="schedule-detail-state">已启用</span>
+                <span class="schedule-pill is-watch" id="schedule-detail-watch" hidden>监听去重</span>
+              </div>
+              <div class="archive-toolbar-group archive-toolbar-right">
+                <button class="archive-tool-pill" id="schedule-edit-btn" type="button">编辑</button>
+                <button class="archive-tool-pill" id="schedule-toggle-enabled" type="button">暂停任务</button>
+                <button class="archive-tool-pill is-primary" id="schedule-run-now" type="button">立即执行</button>
+                <button class="archive-tool-btn is-danger archive-delete-isolated" id="schedule-delete" type="button" aria-label="删除任务" title="删除任务">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="archive-main-surface archive-detail-scroll">
+              <h3 class="archive-detail-title" id="schedule-detail-title">定时任务</h3>
+              <div class="schedule-detail-meta" id="schedule-detail-meta"></div>
+              <div class="schedule-prompt-section">
+                <div class="schedule-section-label">执行内容 / 指令</div>
+                <div class="schedule-detail-prompt" id="schedule-detail-prompt"></div>
+              </div>
+              <div class="schedule-runs-section">
+                <div class="schedule-section-label">执行记录</div>
+                <div class="schedule-runs-list" id="schedule-runs-list" aria-live="polite"></div>
+              </div>
+            </div>
+          </div>
+
+          <form class="archive-main-view archive-editor-form" id="schedule-create-form" hidden>
+            <div class="archive-main-toolbar">
+              <div class="archive-toolbar-group">
+                <span class="archive-editor-heading" id="schedule-form-heading">新建定时任务</span>
+              </div>
+              <div class="archive-toolbar-group archive-toolbar-right">
+                <button class="archive-tool-pill" id="schedule-create-cancel" type="button">取消</button>
+                <button class="archive-tool-pill is-primary" id="schedule-create-submit" type="submit">创建任务</button>
+              </div>
+            </div>
+            <div class="archive-main-surface schedule-editor-surface">
+              <input class="archive-editor-title-input" id="schedule-name" type="text" maxlength="120" required placeholder="输入任务名称，例如：每日晚间复盘…">
+              <div class="schedule-editor-grid">
+                <label class="schedule-editor-field"><span>执行频率</span>
+                  <select id="schedule-kind">
+                    <option value="daily">每天</option>
+                    <option value="weekly">每周</option>
+                    <option value="interval">按间隔</option>
+                    <option value="once">单次定时</option>
+                  </select>
+                </label>
+                <label class="schedule-editor-field" id="schedule-weekday-wrap" hidden><span>星期</span>
+                  <select id="schedule-weekday">
+                    <option value="1">周一</option>
+                    <option value="2">周二</option>
+                    <option value="3">周三</option>
+                    <option value="4">周四</option>
+                    <option value="5">周五</option>
+                    <option value="6">周六</option>
+                    <option value="0">周日</option>
+                  </select>
+                </label>
+                <label class="schedule-editor-field" id="schedule-time-wrap"><span>执行时间</span><input id="schedule-time" type="time" value="21:00"></label>
+                <label class="schedule-editor-field" id="schedule-interval-wrap" hidden><span>每隔（分钟）</span><input id="schedule-interval" type="number" min="1" max="10080" value="60"></label>
+                <label class="schedule-editor-field" id="schedule-runat-wrap" hidden><span>执行时间</span><input id="schedule-runat" type="datetime-local"></label>
+                <label class="schedule-editor-field"><span>推送策略</span>
+                  <select id="schedule-notify-mode">
+                    <option value="always">每次到点都发送</option>
+                    <option value="on_change">仅在有新动态时发送（自动去重监听）</option>
+                  </select>
+                </label>
+              </div>
+              <label class="schedule-checkbox-label">
+                <input id="schedule-push-enabled" type="checkbox" checked>
+                <span>离线时同步推送外部渠道</span>
+              </label>
+              <div class="schedule-editor-prompt-wrap">
+                <span class="schedule-section-label">执行内容 / 指令</span>
+                <textarea class="archive-editor-textarea" id="schedule-prompt" maxlength="2000" required placeholder="到点时让智能体执行什么内容？例如：帮我用三个简短问题引导今晚的复盘，或监听 AI 领域最新动态并去重汇报。"></textarea>
+              </div>
+              <p class="schedule-editor-hint">到期后会自动在日常聊聊中执行并保存记录，也可以直接通过对话让智能体帮你创建。</p>
+            </div>
+          </form>
+
+          <div class="archive-main-view" id="schedule-empty-view">
+            <div class="archive-main-toolbar">
+              <div class="archive-toolbar-group">
+                <span class="archive-editor-heading" id="schedule-empty-toolbar-label">任务说明</span>
+              </div>
+            </div>
+            <div class="archive-main-surface workspace-empty-surface">
+              <div class="workspace-empty-card">
+                <span class="workspace-empty-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.6 1.6"/><path d="M9 2.5h6M12 2.5V5"/></svg>
+                </span>
+                <h3 class="workspace-empty-title" id="schedule-empty-title">还没有定时任务</h3>
+                <p class="workspace-empty-desc" id="schedule-empty-desc">定时任务到期后会自动在日常聊聊中执行并保存记录，也可以直接在聊天里告诉智能体你想定时做什么。</p>
+                <div class="workspace-empty-tags" id="schedule-empty-tags">
+                  <span>支持每日 / 每周 / 间隔 / 单次</span>
+                  <span>支持变化监听去重</span>
+                  <span>支持离线推送</span>
+                </div>
+                <button class="archive-tool-pill is-primary" id="schedule-empty-new" type="button">+ 新建定时任务</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </dialog>
+  <dialog class="search-dialog frosted-dialog" id="settings-dialog" aria-label="设置">
+    <div class="search-panel frosted-dialog-panel">
+      <header class="archive-modal-topbar modal-frosted-topbar">
+        <div class="archive-modal-title-row"><h2>设置</h2></div>
+        <div class="archive-modal-topbar-actions">
+          <button class="archive-topbar-btn" id="settings-close" type="button" aria-label="关闭" title="关闭">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </header>
+      <div class="frosted-dialog-body">
+        <section class="settings-section" id="settings-account-section" hidden>
+          <h3>当前账号</h3>
+          <p id="settings-account-info"></p>
+          <button class="secondary-button" id="settings-logout" type="button">退出登录</button>
+        </section>
+        <section class="settings-section" id="settings-style-section">
+          <h3>对话风格</h3>
+          <div class="style-preset-grid" id="settings-style-group" role="radiogroup" aria-label="选择对话风格">
+            <button type="button" class="style-preset-btn" data-chat-style="warm" aria-checked="true">自然温暖</button>
+            <button type="button" class="style-preset-btn" data-chat-style="playful" aria-checked="false">轻松幽默</button>
+            <button type="button" class="style-preset-btn" data-chat-style="direct" aria-checked="false">直接坦率</button>
+            <button type="button" class="style-preset-btn" data-chat-style="calm" aria-checked="false">沉静深入</button>
+          </div>
+          <small id="settings-style-hint">像聊得来的聪明朋友，有温度、有画面感。</small>
+        </section>
+        <section class="settings-section" id="settings-push-section">
+          <h3>主动推送与防重</h3>
+          <p class="push-section-desc">定时任务或新闻监听触发时，会实时送达站内对话，并在你离线时按规则推送至外部渠道；全局去重会避免重复告知你已知内容。</p>
+          <div class="push-policy-controls">
+            <label class="push-inline-field"><span>多渠道策略</span>
+              <select id="push-delivery-mode">
+                <option value="smart_single">智能防重单通道（推荐）</option>
+                <option value="all_enabled">全部已启用渠道同步推送</option>
+              </select>
+            </label>
+            <label class="push-toggle-row"><input id="push-skip-online" type="checkbox" checked><span>我正在网页聊天中活跃时，跳过外部渠道重复推送</span></label>
+          </div>
+          <div class="push-channels-head">
+            <span class="push-sub-label">外部推送渠道（按顺序优先）</span>
+            <button class="subtle-button" id="push-add-toggle" type="button">+ 添加渠道</button>
+          </div>
+          <form class="push-add-form" id="push-add-form" hidden>
+            <div class="push-form-grid">
+              <label>渠道名称<input id="push-channel-name" type="text" maxlength="60" required placeholder="例如：我的飞书群 / iPhone Bark"></label>
+              <label>渠道类型
+                <select id="push-channel-kind">
+                  <option value="feishu">飞书机器人</option>
+                  <option value="wecom">企业微信机器人</option>
+                  <option value="dingtalk">钉钉机器人</option>
+                  <option value="bark">Bark (iOS)</option>
+                  <option value="serverchan">Server酱</option>
+                  <option value="webhook">通用 Webhook</option>
+                </select>
+              </label>
+              <input id="push-channel-priority" type="hidden" value="10">
+            </div>
+            <label>推送地址（Webhook / Bark URL）<input id="push-channel-endpoint" type="url" maxlength="1024" required placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."></label>
+            <div class="push-form-actions">
+              <button class="search-submit" id="push-channel-submit" type="submit">保存渠道</button>
+              <button class="subtle-button" id="push-channel-cancel" type="button">取消</button>
+            </div>
+          </form>
+          <div class="push-channel-list" id="push-channel-list"></div>
+          <div class="push-delivery-meta" id="push-delivery-meta"></div>
+          <div class="push-delivery-list" id="push-delivery-list"></div>
+        </section>
+        <section class="settings-section">
+          <h3>模型服务</h3>
+          <p id="settings-model-status" role="status">正在检查模型服务状态…</p>
+          <button class="secondary-button" id="settings-model-test" type="button">测试模型连接</button>
+          <small>测试仅发送一条简短消息以确认实际响应，可能消耗极少量模型额度。</small>
+        </section>
+        <section class="settings-section">
+          <h3>隐私与数据</h3>
+          <p>你的对话与成长记录保存在本地；生成回复时，相关上下文会发送至你配置的模型服务。</p>
+          <a class="focus-link" id="settings-export-link" href="/api/local-data/export" download="becoming-text-data.json">导出本地文字记录（JSON） ↓</a>
+          <small>包含会话文字、成长记录、主动留存的片段、当前记忆与个人理解，不含图片附件本体或模型密钥。</small>
+        </section>
+        <section class="settings-section settings-danger-zone" aria-label="危险区域">
+          <h3>危险区域</h3>
+          <p>清空日常聊聊会同时删除仅来源于该会话的记忆与个人理解；未来/现在/过去工作台记录及主动留存的片段不受影响。</p>
+          <button class="secondary-button danger-button" id="settings-clear-chat" type="button">清空日常聊聊记录</button>
+          <small>此操作不可撤销，清空前可在弹窗中先导出本地备份。</small>
+        </section>
+      </div>
+    </div>
+  </dialog>
+  <dialog class="search-dialog frosted-dialog" id="record-edit-dialog" aria-label="编辑记录">
+    <form class="search-panel frosted-dialog-panel" id="record-edit-form">
+      <header class="archive-modal-topbar modal-frosted-topbar">
+        <div class="archive-modal-title-row"><h2>编辑记录</h2></div>
+        <div class="archive-modal-topbar-actions">
+          <button class="archive-topbar-btn" id="record-edit-close" type="button" aria-label="关闭" title="关闭">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </header>
+      <div class="frosted-dialog-body">
+        <textarea id="record-edit-text" rows="4" maxlength="2000" aria-label="记录内容" required></textarea>
+        <div class="frosted-dialog-footer">
+          <button class="search-submit" type="submit">保存修改</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+  <dialog class="search-dialog archive-modal" id="archive-modal" aria-label="聊天成果弹窗">
+    <div class="archive-modal-panel">
+      <header class="archive-modal-topbar">
+        <div class="archive-modal-title-row">
+          <h2 id="archive-modal-title">全部</h2>
+          <span class="archive-count-pill" id="archive-count">0</span>
+        </div>
+        <div class="archive-modal-topbar-actions">
+          <button class="archive-topbar-btn" id="archive-modal-expand" type="button" aria-label="展开全屏" title="展开 / 还原">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+          </button>
+          <button class="archive-topbar-btn" id="archive-modal-close" type="button" aria-label="关闭" title="关闭">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="archive-workspace">
+        <aside class="archive-sidebar-pane" aria-label="当前分类记录列表">
+          <button class="archive-sidebar-new" id="archive-new-btn" type="button">+ 新记录</button>
+          <div class="archive-sidebar-list" id="archive-list" role="listbox" aria-live="polite"></div>
+        </aside>
+
+        <section class="archive-main-pane">
+          <div class="archive-main-view" id="archive-detail-view" hidden>
+            <div class="archive-main-toolbar">
+              <div class="archive-toolbar-group">
+                <button class="archive-tool-btn" id="archive-detail-pin" type="button" aria-label="置顶" title="置顶">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5M8 4h8l-1 5 3 3v2H6v-2l3-3-1-5Z"/></svg>
+                </button>
+                <button class="archive-tool-btn" id="archive-detail-edit" type="button" aria-label="编辑内容" title="编辑 Markdown">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4L16.5 3.5Z"/></svg>
+                </button>
+              </div>
+              <div class="archive-toolbar-group archive-toolbar-right">
+                <button class="archive-tool-pill" id="archive-to-goal-btn" type="button" title="将此成果转为未来目标">转为目标</button>
+                <button class="archive-tool-pill" id="archive-to-schedule-btn" type="button" title="基于此成果设置定时提醒">设为提醒</button>
+                <button class="archive-tool-pill" id="archive-detail-discuss" type="button">继续聊</button>
+                <button class="archive-tool-pill" id="archive-detail-jump" type="button" hidden>原对话</button>
+                <button class="archive-tool-pill" id="archive-detail-copy" type="button">复制</button>
+                <button class="archive-tool-btn is-danger archive-delete-isolated" id="archive-detail-delete" type="button" aria-label="删除" title="删除">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="archive-main-surface archive-detail-scroll">
+              <div class="archive-detail-meta-row">
+                <span class="archive-card-cat" id="archive-detail-category">想法</span>
+                <span class="archive-detail-meta" id="archive-detail-meta"></span>
+              </div>
+              <h3 class="archive-detail-title" id="archive-detail-title"></h3>
+              <p class="archive-detail-summary" id="archive-detail-summary"></p>
+              <div class="archive-detail-body" id="archive-detail-body"></div>
+            </div>
+          </div>
+
+          <div class="archive-main-view" id="archive-preview-view" hidden>
+            <div class="archive-main-toolbar">
+              <div class="archive-toolbar-group">
+                <span class="archive-preview-mode" id="archive-preview-mode">待归档</span>
+                <span class="archive-card-cat" id="archive-preview-category">想法</span>
+              </div>
+              <div class="archive-toolbar-group archive-toolbar-right">
+                <button class="archive-tool-pill is-primary" id="archive-preview-confirm" type="button">确认归档</button>
+                <button class="archive-tool-pill" id="archive-preview-edit" type="button">编辑调整</button>
+                <button class="archive-tool-pill" id="archive-preview-cancel" type="button">暂不归档</button>
+              </div>
+            </div>
+            <div class="archive-main-surface archive-detail-scroll">
+              <div class="archive-preview-callout" id="archive-preview-callout" hidden></div>
+              <h3 class="archive-detail-title" id="archive-preview-title"></h3>
+              <p class="archive-detail-summary" id="archive-preview-summary"></p>
+              <div class="archive-detail-body" id="archive-preview-body"></div>
+            </div>
+          </div>
+
+          <form class="archive-main-view archive-editor-form" id="archive-editor-form" hidden>
+            <div class="archive-main-toolbar">
+              <div class="archive-toolbar-group">
+                <span class="archive-editor-heading" id="archive-editor-heading">新建记录</span>
+                <select class="archive-toolbar-select" id="archive-editor-category" aria-label="分类">
+                  <option value="idea">想法</option>
+                  <option value="plan">方案</option>
+                  <option value="insight">洞察</option>
+                  <option value="decision">结论</option>
+                  <option value="note">笔记</option>
+                </select>
+                <select class="archive-toolbar-select" id="archive-editor-target" aria-label="归档方式" hidden></select>
+              </div>
+              <div class="archive-toolbar-group archive-toolbar-right">
+                <button class="archive-tool-pill" id="archive-editor-cancel" type="button">取消</button>
+                <button class="archive-tool-pill is-primary" id="archive-editor-submit" type="submit">保存</button>
+              </div>
+            </div>
+            <div class="archive-main-surface archive-editor-surface">
+              <input class="archive-editor-title-input" id="archive-editor-title" type="text" maxlength="80" required placeholder="输入标题…">
+              <input class="archive-editor-summary-input" id="archive-editor-summary" type="text" maxlength="240" placeholder="一句话摘要（选填，留空将自动取正文首句）">
+              <textarea class="archive-editor-textarea" id="archive-editor-content" maxlength="6000" required placeholder="在此键入内容（支持 Markdown）…"></textarea>
+            </div>
+          </form>
+        </section>
+      </div>
+    </div>
+  </dialog>
+  <dialog class="search-dialog frosted-dialog" id="fragment-dialog" aria-label="留存为片段">
+    <form class="search-panel frosted-dialog-panel" id="fragment-form">
+      <header class="archive-modal-topbar modal-frosted-topbar">
+        <div class="archive-modal-title-row"><h2 id="fragment-heading">留存为片段</h2></div>
+        <div class="archive-modal-topbar-actions">
+          <button class="archive-topbar-btn" id="fragment-close" type="button" aria-label="关闭" title="关闭">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </header>
+      <div class="frosted-dialog-body">
+        <p class="fragment-source" id="fragment-source"></p>
+        <textarea id="fragment-text" rows="6" maxlength="4000" aria-label="片段内容" required></textarea>
+        <div class="frosted-dialog-footer">
+          <button class="search-submit" type="submit">记入过去</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+  <dialog class="search-dialog frosted-dialog" id="learning-merge-dialog" aria-label="合并进学习笔记">
+    <form class="search-panel frosted-dialog-panel" id="learning-merge-form">
+      <header class="archive-modal-topbar modal-frosted-topbar">
+        <div class="archive-modal-title-row">
+          <h2>合并本轮要点进笔记</h2>
+          <span class="archive-count-pill" id="learning-merge-source"></span>
+        </div>
+        <div class="archive-modal-topbar-actions">
+          <button class="archive-topbar-btn" id="learning-merge-close" type="button" aria-label="关闭" title="关闭">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </header>
+      <div class="frosted-dialog-body">
+        <p class="fragment-source" id="learning-merge-hint">以下为融合后的学习笔记预览，可直接微调后一键保存。</p>
+        <textarea id="learning-merge-preview" rows="12" maxlength="4000" aria-label="合并后的学习笔记" required></textarea>
+        <div class="frosted-dialog-footer">
+          <button class="subtle-button" id="learning-merge-cancel" type="button">取消</button>
+          <button class="search-submit" id="learning-merge-save" type="submit">保存更新学习笔记</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+  <script type="module" src="/app.js?v=20261223-1"></script>
+  <script type="module" src="/product.js?v=20261223-1"></script>
 </body>
 </html>

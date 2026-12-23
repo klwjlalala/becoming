@@ -171,18 +171,46 @@ export class Store {
     if(!Number.isInteger(limit)||limit<1||limit>200)throw Error('Invalid learning record limit');
     return this.db.prepare('SELECT * FROM learning_records ORDER BY created_at DESC,id DESC LIMIT ?').all(limit).map(row=>({...row}));
   }
+  learningRecord(id){
+    if(typeof id!=='string'||!id)return null;
+    const row=this.db.prepare('SELECT * FROM learning_records WHERE id=?').get(id);
+    return row?{...row}:null;
+  }
   updateLearningRecord(id,input){
     if(typeof id!=='string'||!id||!input||typeof input!=='object'||Array.isArray(input))throw Error('Invalid learning record update');
     const before=this.db.prepare('SELECT * FROM learning_records WHERE id=?').get(id);
     if(!before)throw Error('Learning record not found');
-    if(Object.keys(input).some(key=>!['notes','status','intention'].includes(key)))throw Error('Unexpected learning record field');
+    const keys=Object.keys(input);
+    if(!keys.length||keys.some(key=>!['topic','notes','status','intention'].includes(key)))throw Error('Unexpected learning record field');
+    const topic=Object.hasOwn(input,'topic')?(typeof input.topic==='string'?input.topic.trim():''):before.topic;
     const notes=Object.hasOwn(input,'notes')?input.notes:before.notes;
     const status=Object.hasOwn(input,'status')?input.status:before.status;
     const intention=Object.hasOwn(input,'intention')?input.intention:before.intention;
-    if(typeof intention!=='string'||intention.length>1000||typeof notes!=='string'||notes.length>4000||!['active','paused','completed'].includes(status))throw Error('Invalid learning record update');
+    if(!topic||topic.length>120||typeof intention!=='string'||intention.length>1000||typeof notes!=='string'||notes.length>4000||!['active','paused','completed'].includes(status))throw Error('Invalid learning record update');
     const time=new Date().toISOString(),completedAt=status==='completed'?(before.completed_at||time):null;
-    this.db.prepare('UPDATE learning_records SET notes=?,status=?,intention=?,updated_at=?,completed_at=? WHERE id=?').run(notes,status,intention,time,completedAt,id);
+    this.db.prepare('UPDATE learning_records SET topic=?,notes=?,status=?,intention=?,updated_at=?,completed_at=? WHERE id=?').run(topic,notes,status,intention,time,completedAt,id);
     return {...this.db.prepare('SELECT * FROM learning_records WHERE id=?').get(id)};
+  }
+  listChatArchivesForPast({limit=200}={}){
+    if(!Number.isInteger(limit)||limit<1||limit>500)throw Error('Invalid archive limit');
+    const exists=this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_archives'").get();
+    if(!exists)return [];
+    return this.db.prepare('SELECT id,conversation_id,title,summary,content,category,pinned,version,source_turn_id,created_at,updated_at FROM chat_archives ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT ?')
+      .all(limit)
+      .map(row=>({
+        id:row.id,
+        conversation_id:row.conversation_id,
+        title:row.title,
+        summary:row.summary,
+        content:row.content,
+        category:row.category,
+        tags:[],
+        pinned:Boolean(row.pinned),
+        version:row.version??1,
+        source_turn_id:row.source_turn_id??null,
+        created_at:row.created_at,
+        updated_at:row.updated_at
+      }));
   }
   deleteLearningRecord(id){
     if(typeof id!=='string'||!id)throw Error('Invalid learning record ID');

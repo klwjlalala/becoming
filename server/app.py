@@ -3,6 +3,7 @@ import json
 import base64
 import os
 import re
+import time
 from typing import Literal
 from urllib.request import Request, build_opener
 from urllib.error import HTTPError
@@ -13,6 +14,123 @@ from pydantic import BaseModel, Field, model_validator
 from becoming.models import NoRedirect
 
 app = FastAPI(title="Becoming LLM gateway")
+MODEL_ID_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
+NON_CHAT_MODEL_RE = re.compile(
+    r"(?:^|[/_-])(image|embed|embedding|whisper|tts|audio|realtime|moderation|dall-e|sora)(?:$|[/_-])",
+    re.I,
+)
+_MODEL_CACHE: dict[tuple[str, str, str, str], tuple[float, list[dict[str, str]]]] = {}
+
+
+def _gateway_config() -> tuple[str, str | None, str | None, bool]:
+    base = os.environ.get("BECOMING_BASE_URL", os.environ.get("BECOMING_MODEL_BASE_URL", "https://api.openai.com/v1"))
+    key = os.environ.get("BECOMING_API_KEY") or os.environ.get("BECOMING_MODEL_API_KEY")
+    model = (os.environ.get("BECOMING_MODEL") or "").strip() or None
+    parsed = urlparse(base)
+    valid = bool(
+        key
+        and model
+        and parsed.hostname
+        and not (parsed.username or parsed.password or parsed.query or parsed.fragment)
+        and (parsed.scheme == "https" or (parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1", "::1")))
+    )
+    return base, key, model, valid
+
+
+def _format_model_label(model_id: str, display_name: str | None = None) -> str:
+    if isinstance(display_name, str) and display_name.strip():
+        return display_name.strip()[:80]
+    short = model_id.split("/", 1)[1] if "/" in model_id else model_id
+    parts = re.split(r"[-_]+", short)
+    formatted = []
+    for part in parts:
+        if not part:
+            continue
+        low = part.lower()
+        if low == "gpt":
+            formatted.append("GPT")
+        elif low[0].isdigit():
+            formatted.append(part)
+        else:
+            formatted.append(part[:1].upper() + part[1:])
+    if len(formatted) >= 2 and formatted[0] == "GPT" and formatted[1][:1].isdigit():
+        return "GPT-" + formatted[1] + (" " + " ".join(formatted[2:]) if len(formatted) > 2 else "")
+    return " ".join(formatted) or short
+
+
+def _list_available_models(base: str, key: str, default_model: str) -> list[dict[str, str]]:
+    allowed_env = (os.environ.get("BECOMING_ALLOWED_MODELS") or "").strip()
+    cache_key = (base, key, default_model, allowed_env)
+    now = time.monotonic()
+    cached = _MODEL_CACHE.get(cache_key)
+    if cached and cached[0] > now:
+        return list(cached[1])
+
+    models: list[dict[str, str]] = []
+    seen: set[str] = set()
+
+    def add(mid: str, display_name: str | None = None) -> None:
+        if not isinstance(mid, str):
+            return
+        mid = mid.strip()
+        if not mid or mid in seen or not MODEL_ID_RE.fullmatch(mid):
+            return
+        seen.add(mid)
+        models.append({"id": mid, "label": _format_model_label(mid, display_name)})
+
+    if allowed_env:
+        for item in allowed_env.split(","):
+            add(item)
+        add(default_model)
+    else:
+        prefix = default_model.split("/", 1)[0] + "/" if "/" in default_model else ""
+        try:
+            req = Request(
+                base.rstrip("/") + "/models",
+                headers={"Authorization": "Bearer " + key, "Accept": "application/json"},
+                method="GET",
+            )
+            with build_opener(NoRedirect()).open(req, timeout=8) as response:
+                payload = json.load(response)
+            rows = payload.get("data", payload) if isinstance(payload, dict) else payload
+            if isinstance(rows, list):
+                for row in rows:
+                    if isinstance(row, dict):
+                        mid = row.get("id")
+                        name = row.get("display_name") or row.get("name")
+                    elif isinstance(row, str):
+                        mid, name = row, None
+                    else:
+                        continue
+                    if not isinstance(mid, str):
+                        continue
+                    mid = mid.strip()
+                    if prefix and not mid.startswith(prefix):
+                        continue
+                    if mid != default_model and NON_CHAT_MODEL_RE.search(mid):
+                        continue
+                    add(mid, name if isinstance(name, str) else None)
+        except Exception:
+            pass
+        if default_model not in seen:
+            add(default_model)
+
+    _MODEL_CACHE[cache_key] = (now + 60.0, list(models))
+    return models
+
+
+def _resolve_chat_model(requested: str | None, base: str, key: str, default_model: str) -> str:
+    if requested is None:
+        return default_model
+    candidate = requested.strip()
+    if not candidate or not MODEL_ID_RE.fullmatch(candidate):
+        raise HTTPException(400, "Invalid model identifier")
+    if candidate == default_model:
+        return default_model
+    available = _list_available_models(base, key, default_model)
+    if not any(item["id"] == candidate for item in available):
+        raise HTTPException(400, "Unsupported model")
+    return candidate
 class Message(BaseModel):
     role: Literal["system", "user", "assistant", "tool"]
     content: str | None = Field(default=None,max_length=100000)
@@ -30,9 +148,11 @@ class Message(BaseModel):
         return self
 
 class Completion(BaseModel):
-    messages: list[Message] = Field(min_length=1,max_length=60)
+    messages: list[Message] = Field(min_length=1,max_length=80)
     tools: list[dict] | None = Field(default=None,max_length=32)
     tool_choice: str | dict | None = None
+    model: str | None = Field(default=None,min_length=1,max_length=128)
+    reasoning_effort: Literal["low", "medium", "high"] | None = None
 
     @model_validator(mode="after")
     def validate_tools(self):
@@ -67,28 +187,51 @@ class ImageGenerationRequest(BaseModel):
 
 @app.get("/health")
 def health():
-    base=os.environ.get("BECOMING_BASE_URL",os.environ.get("BECOMING_MODEL_BASE_URL","https://api.openai.com/v1"))
-    parsed=urlparse(base)
-    configured=bool((os.environ.get("BECOMING_API_KEY") or os.environ.get("BECOMING_MODEL_API_KEY")) and os.environ.get("BECOMING_MODEL") and parsed.hostname and not (parsed.username or parsed.password or parsed.query or parsed.fragment) and (parsed.scheme=="https" or (parsed.scheme=="http" and parsed.hostname in ("localhost","127.0.0.1","::1"))))
+    _, _, _, configured = _gateway_config()
     return {"ok":True,"model_configured":configured}
+
+@app.get("/v1/llm/models")
+def list_models():
+    base, key, default_model, configured = _gateway_config()
+    if not configured or not key or not default_model:
+        return {"default_model": default_model, "models": []}
+    return {"default_model": default_model, "models": _list_available_models(base, key, default_model)}
+
+def _should_retry_without_reasoning(exc: HTTPError) -> bool:
+    if exc.code != 400:
+        return False
+    try:
+        detail = exc.read().decode("utf-8", errors="ignore").lower()
+    except Exception:
+        return False
+    return "reasoning" in detail or "unsupported" in detail or "unknown parameter" in detail or "extra_forbidden" in detail
+
 
 @app.post("/v1/llm/complete")
 def llm(request: Completion):
     if sum(len(m.content or '') for m in request.messages)>500000:
         raise HTTPException(413,"Context too large")
     try:
-        base=os.environ.get("BECOMING_BASE_URL",os.environ.get("BECOMING_MODEL_BASE_URL","https://api.openai.com/v1"))
-        key=os.environ.get("BECOMING_API_KEY") or os.environ.get("BECOMING_MODEL_API_KEY")
-        model=os.environ.get("BECOMING_MODEL")
-        parsed=urlparse(base)
-        if not key or not model or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or not (parsed.scheme=="https" or (parsed.scheme=="http" and parsed.hostname in ("localhost","127.0.0.1","::1"))):
+        base, key, default_model, configured = _gateway_config()
+        if not configured or not key or not default_model:
             raise HTTPException(503,"Model not configured")
+        model = _resolve_chat_model(request.model, base, key, default_model)
         payload={"model":model,"messages":[m.model_dump(exclude_none=True) for m in request.messages]}
         if request.tools is not None: payload["tools"]=request.tools
         if request.tool_choice is not None: payload["tool_choice"]=request.tool_choice
-        req=Request(base.rstrip("/")+"/chat/completions",data=json.dumps(payload).encode(),headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"},method="POST")
-        with build_opener(NoRedirect()).open(req,timeout=180) as response:
-            result=json.load(response)
+        if request.reasoning_effort is not None: payload["reasoning_effort"]=request.reasoning_effort
+        def call_upstream(body_dict: dict):
+            req=Request(base.rstrip("/")+"/chat/completions",data=json.dumps(body_dict).encode(),headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"},method="POST")
+            with build_opener(NoRedirect()).open(req,timeout=180) as response:
+                return json.load(response)
+        try:
+            result=call_upstream(payload)
+        except HTTPError as exc:
+            if request.reasoning_effort is not None and _should_retry_without_reasoning(exc):
+                fallback_payload={k:v for k,v in payload.items() if k!="reasoning_effort"}
+                result=call_upstream(fallback_payload)
+            else:
+                raise
         choice=result["choices"][0]
         message=choice["message"]
         content=message.get("content") or ""
@@ -101,7 +244,8 @@ def llm(request: Completion):
             fn=call.get("function")
             if not isinstance(call.get("id"),str) or call.get("type")!="function" or not isinstance(fn,dict) or not isinstance(fn.get("name"),str) or not isinstance(fn.get("arguments"),str) or len(fn["arguments"])>12000:
                 raise ValueError("Invalid tool call response")
-        return {"text":content.strip(),"tool_calls":tool_calls,"finish_reason":choice.get("finish_reason"),"usage":result.get("usage")}
+        reasoning=message.get("reasoning_content") or message.get("reasoning") or None
+        return {"text":content.strip(),"tool_calls":tool_calls,"finish_reason":choice.get("finish_reason"),"usage":result.get("usage"),**({"reasoning":reasoning} if isinstance(reasoning,str) and reasoning.strip() else {})}
     except HTTPException:
         raise
     except Exception:
@@ -114,17 +258,25 @@ def llm_stream(request: Completion):
     if sum(len(m.content or '') for m in request.messages)>500000:
         raise HTTPException(413,"Context too large")
     try:
-        base=os.environ.get("BECOMING_BASE_URL",os.environ.get("BECOMING_MODEL_BASE_URL","https://api.openai.com/v1"))
-        key=os.environ.get("BECOMING_API_KEY") or os.environ.get("BECOMING_MODEL_API_KEY")
-        model=os.environ.get("BECOMING_MODEL")
-        parsed=urlparse(base)
-        if not key or not model or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or not (parsed.scheme=="https" or (parsed.scheme=="http" and parsed.hostname in ("localhost","127.0.0.1","::1"))):
+        base, key, default_model, configured = _gateway_config()
+        if not configured or not key or not default_model:
             raise HTTPException(503,"Model not configured")
+        model = _resolve_chat_model(request.model, base, key, default_model)
         payload={"model":model,"messages":[m.model_dump(exclude_none=True) for m in request.messages],"stream":True}
         if request.tools is not None: payload["tools"]=request.tools
         if request.tool_choice is not None: payload["tool_choice"]=request.tool_choice
-        req=Request(base.rstrip("/")+"/chat/completions",data=json.dumps(payload).encode(),headers={"Authorization":"Bearer "+key,"Content-Type":"application/json","Accept":"text/event-stream"},method="POST")
-        upstream=build_opener(NoRedirect()).open(req,timeout=180)
+        if request.reasoning_effort is not None: payload["reasoning_effort"]=request.reasoning_effort
+        def open_stream(body_dict: dict):
+            req=Request(base.rstrip("/")+"/chat/completions",data=json.dumps(body_dict).encode(),headers={"Authorization":"Bearer "+key,"Content-Type":"application/json","Accept":"text/event-stream"},method="POST")
+            return build_opener(NoRedirect()).open(req,timeout=180)
+        try:
+            upstream=open_stream(payload)
+        except HTTPError as exc:
+            if request.reasoning_effort is not None and _should_retry_without_reasoning(exc):
+                fallback_payload={k:v for k,v in payload.items() if k!="reasoning_effort"}
+                upstream=open_stream(fallback_payload)
+            else:
+                raise
         if upstream.headers.get_content_type()!="text/event-stream":
             upstream.close()
             raise HTTPException(502,"Upstream did not return an SSE stream")

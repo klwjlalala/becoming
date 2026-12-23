@@ -71,7 +71,7 @@ def main():
         gp,lp=port(),port()
         while lp==gp:lp=port()
         gateway=f"http://127.0.0.1:{gp}";local=f"http://127.0.0.1:{lp}"
-        env={**os.environ,"BECOMING_BASE_URL":f"http://127.0.0.1:{provider.server_port}/v1","BECOMING_API_KEY":"fake","BECOMING_MODEL":"fake","BECOMING_LOCAL_DB":temp+"/agent.db","BECOMING_GATEWAY":gateway,"BECOMING_LOCAL_PORT":str(lp),"BECOMING_ENABLE_LONG_MEMORY":"1"}
+        env={**os.environ,"BECOMING_BASE_URL":f"http://127.0.0.1:{provider.server_port}/v1","BECOMING_API_KEY":"fake","BECOMING_MODEL":"fake","BECOMING_LOCAL_DB":temp+"/agent.db","BECOMING_GATEWAY":gateway,"BECOMING_LOCAL_PORT":str(lp),"BECOMING_ENABLE_LONG_MEMORY":"1","BECOMING_DISABLE_AUTH":"1"}
         def launch(args):
             process=subprocess.Popen(args,cwd=ROOT,env=env);stack.callback(stop,process);return process
         launch([sys.executable,"-m","uvicorn","server.app:app","--host","127.0.0.1","--port",str(gp)])

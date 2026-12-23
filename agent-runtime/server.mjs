@@ -1,60 +1,465 @@
 import {createServer} from 'node:http';
 import {readFileSync,mkdirSync} from 'node:fs';
-import {resolve,dirname} from 'node:path';
-import {randomUUID} from 'node:crypto';
-import {Store} from './store.mjs';
-import {Agent,Gateway,BackgroundWorker} from './agent.mjs';
-import {LongMemory} from './memory.mjs';
-import {HistoricalMemory} from './memory-search.mjs';
-import {PersonalUnderstanding} from './understanding.mjs';
-import {GrowthStore,GrowthTools} from './growth.mjs';
-import {CapabilityRegistry} from './capabilities/registry.mjs';
-import {AssetStore} from './assets.mjs';
-import {registerDefaultCapabilities} from './capabilities/defaults.mjs';
+import {resolve,dirname,join} from 'node:path';
+import {Gateway} from './agent.mjs';
+import {AuthStore,RateLimiter,parseCookie} from './auth.mjs';
+import {UserRuntimeManager,buildUserRuntime} from './user-runtime.mjs';
+import {PUSH_CHANNEL_KINDS} from './push.mjs';
+import {filterPastSnapshot,parsePastRange} from './past.mjs';
+
 const port=Number(process.env.BECOMING_LOCAL_PORT||4310);
 const host='127.0.0.1:'+port;
+const allowedOriginByHost=new Map([[host,'http://'+host]]);
+const publicOriginRaw=(process.env.BECOMING_PUBLIC_ORIGIN||'').trim();
+if(publicOriginRaw){
+  const u=new URL(publicOriginRaw);
+  const loopback=['localhost','127.0.0.1','[::1]'].includes(u.hostname);
+  if(u.username||u.password||u.pathname!=='/'||u.search||u.hash||!(u.protocol==='https:'||(u.protocol==='http:'&&loopback)))throw Error('Invalid BECOMING_PUBLIC_ORIGIN');
+  allowedOriginByHost.set(u.host,u.origin);
+}
+
 const path=resolve(process.env.BECOMING_LOCAL_DB||'data/agent-local.sqlite3');
 mkdirSync(dirname(path),{recursive:true});
-const store=new Store(path);
-const assetStore=new AssetStore(store,process.env.BECOMING_ASSET_DIR||path+'.assets');
 const gateway=new Gateway(process.env.BECOMING_GATEWAY||'http://127.0.0.1:8000');
 const memoryMode=process.env.BECOMING_MEMORY_MODE||'lexical';
 if(!['lexical','semantic','historical','improved'].includes(memoryMode))throw Error('Invalid memory mode');
-const memory=process.env.BECOMING_ENABLE_LONG_MEMORY==='0'?null:['historical','improved'].includes(memoryMode)?new HistoricalMemory(store,gateway,{improved:memoryMode==='improved',embedder:process.env.BECOMING_ENABLE_EMBEDDINGS==='1'?gateway:null}):new LongMemory(store,gateway,{semantic:memoryMode==='semantic'});
-const understanding=process.env.BECOMING_ENABLE_PERSONAL_UNDERSTANDING==='0'?null:new PersonalUnderstanding(store,gateway);
-const growthPath=resolve(process.env.BECOMING_LOCAL_GROWTH_DB||path+'.growth.sqlite3');
-if(growthPath===path)throw Error('Growth and transcript databases must be separate');
-mkdirSync(dirname(growthPath),{recursive:true});
-const growth=new GrowthTools(gateway,new GrowthStore(growthPath));
-const capabilities=registerDefaultCapabilities({registry:new CapabilityRegistry(),growth,gateway,assetStore});
-const agent=new Agent(store,gateway,{memory,understanding,growth,capabilities});
-const worker=new BackgroundWorker(store,{'long_memory.extract':id=>{if(!memory)throw Error('Memory disabled');return memory.extract(id);},'personal_understanding.process':id=>{if(!understanding)throw Error('Understanding disabled');return understanding.processTurn(id);}});
-setInterval(()=>{worker.tick().catch(()=>console.error('Background worker tick failed'));},1000).unref();
-const assets=new Map([['/',['text/html; charset=utf-8','index.html']],['/app.js',['text/javascript; charset=utf-8','app.js']],['/product.js',['text/javascript; charset=utf-8','product.js']],['/style.css',['text/css; charset=utf-8','style.css']]]);
-function json(res,status,body){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(body));}
+const enableLongMemory=process.env.BECOMING_ENABLE_LONG_MEMORY!=='0';
+const enableEmbeddings=process.env.BECOMING_ENABLE_EMBEDDINGS==='1';
+const enablePersonalUnderstanding=process.env.BECOMING_ENABLE_PERSONAL_UNDERSTANDING!=='0';
+
+const authEnabled=process.env.BECOMING_DISABLE_AUTH!=='1';
+const SESSION_COOKIE='becoming_session';
+const inviteCodes=(process.env.BECOMING_INVITE_CODES||'').split(',').map(s=>s.trim()).filter(Boolean);
+const authLimiter=new RateLimiter({maxAttempts:Number(process.env.BECOMING_AUTH_RATE_LIMIT||20),windowMs:15*60*1000});
+
+let authStore=null,runtimeManager=null,defaultRuntime=null;
+if(authEnabled){
+  const authDbPath=resolve(process.env.BECOMING_AUTH_DB||join(dirname(path),'auth.sqlite3'));
+  const usersDir=resolve(process.env.BECOMING_USERS_DIR||join(dirname(path),'users'));
+  mkdirSync(dirname(authDbPath),{recursive:true});
+  authStore=new AuthStore(authDbPath,{inviteCodes});
+  runtimeManager=new UserRuntimeManager({usersDir,gateway,memoryMode,enableLongMemory,enableEmbeddings,enablePersonalUnderstanding});
+}else{
+  const growthPath=resolve(process.env.BECOMING_LOCAL_GROWTH_DB||path+'.growth.sqlite3');
+  mkdirSync(dirname(growthPath),{recursive:true});
+  defaultRuntime=buildUserRuntime({
+    dbPath:path,
+    growthPath,
+    assetDir:process.env.BECOMING_ASSET_DIR||path+'.assets',
+    gateway,
+    memoryMode,
+    enableLongMemory,
+    enableEmbeddings,
+    enablePersonalUnderstanding
+  });
+}
+
+setInterval(()=>{
+  if(authEnabled)runtimeManager.tickWorkers().catch(()=>console.error('Background worker tick failed'));
+  else defaultRuntime.worker.tick().catch(()=>console.error('Background worker tick failed'));
+},1000).unref();
+
+if(process.env.BECOMING_DISABLE_SCHEDULER!=='1'){
+  const schedulerInterval=Math.max(1000,Number(process.env.BECOMING_SCHEDULER_INTERVAL_MS||15000));
+  if(authEnabled){
+    setInterval(()=>{
+      runtimeManager.tickSchedulers(authStore).catch(()=>console.error('Scheduled task tick failed'));
+    },schedulerInterval).unref();
+  }else{
+    defaultRuntime.scheduler.start(schedulerInterval);
+  }
+}
+
+const publicAssets=new Map([
+  ['/app.js',['text/javascript; charset=utf-8','app.js']],
+  ['/product.js',['text/javascript; charset=utf-8','product.js']],
+  ['/login.js',['text/javascript; charset=utf-8','login.js']],
+  ['/motion.js',['application/javascript; charset=utf-8','motion.js']],
+  ['/style.css',['text/css; charset=utf-8','style.css']],
+  ['/modules.css',['text/css; charset=utf-8','modules.css']]
+]);
+
+const MONITOR_DRAFT_RE=/监听|盯着|盯紧|帮我盯|关注动态|新闻|动态|报名|早鸟|开售|发售|降价|价格|通知我|出成绩|放票|更新提醒|发布提醒|追踪/i;
+const VISION_DRAFT_RE=/希望|过上|想要一种|生活方式|梦想|理想生活|有一天|向往|成为一个|长远|未来想/i;
+const WEEKLY_VALUE_RE=/^([0-6])[\s:,-]+([01]\d|2[0-3]):([0-5]\d)$/;
+const TIME_HM_RE=/^([01]\d|2[0-3]):([0-5]\d)$/;
+
+function parseJsonObjectFromText(raw){
+  if(typeof raw!=='string')return null;
+  let text=raw.trim();
+  const fenced=text.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  if(fenced)text=fenced[1].trim();
+  const start=text.indexOf('{'),end=text.lastIndexOf('}');
+  if(start===-1||end<=start)return null;
+  try{
+    const parsed=JSON.parse(text.slice(start,end+1));
+    return parsed&&typeof parsed==='object'&&!Array.isArray(parsed)?parsed:null;
+  }catch{return null;}
+}
+
+function normalizeScheduledTaskPayload(input,existing=null){
+  if(!input||typeof input!=='object'||Array.isArray(input))throw Error('Invalid scheduled task payload');
+  const next={...input};
+  if(Object.hasOwn(next,'title')){
+    if(!Object.hasOwn(next,'name'))next.name=next.title;
+    delete next.title;
+  }
+  if(Object.hasOwn(next,'schedule_value')){
+    const rawVal=next.schedule_value;
+    delete next.schedule_value;
+    const kind=next.schedule_kind??existing?.schedule_kind;
+    if(kind==='daily'){
+      if(typeof rawVal!=='string'||!TIME_HM_RE.test(rawVal.trim()))throw Error('Invalid schedule_value for daily task');
+      next.time_of_day=rawVal.trim();
+    }else if(kind==='interval'){
+      const mins=typeof rawVal==='number'?rawVal:Number(String(rawVal??'').trim());
+      if(!Number.isSafeInteger(mins))throw Error('Invalid schedule_value for interval task');
+      next.interval_minutes=mins;
+    }else if(kind==='once'){
+      if(typeof rawVal!=='string'||!rawVal.trim())throw Error('Invalid schedule_value for once task');
+      next.run_at=rawVal.trim();
+    }else if(kind==='weekly'){
+      if(rawVal&&typeof rawVal==='object'&&!Array.isArray(rawVal)){
+        if(rawVal.weekday!==undefined)next.weekday=Number(rawVal.weekday);
+        if(rawVal.time_of_day!==undefined)next.time_of_day=String(rawVal.time_of_day).trim();
+      }else if(typeof rawVal==='string'){
+        const trimmed=rawVal.trim();
+        const pair=WEEKLY_VALUE_RE.exec(trimmed);
+        if(pair){
+          next.weekday=Number(pair[1]);
+          next.time_of_day=`${pair[2]}:${pair[3]}`;
+        }else if(TIME_HM_RE.test(trimmed)){
+          next.time_of_day=trimmed;
+        }else{
+          throw Error('Invalid schedule_value for weekly task');
+        }
+      }else{
+        throw Error('Invalid schedule_value for weekly task');
+      }
+    }else{
+      throw Error('Invalid schedule_kind');
+    }
+  }
+  return next;
+}
+
+function cleanDraftTitle(text){
+  const stripped=text
+    .replace(/^(?:我想|我要|帮我|请帮我|希望|计划|打算|准备|盯着|监听|持续关注|关注一下|关注)\s*/,'')
+    .replace(/[。！？!?\s]+$/,'')
+    .trim();
+  const base=stripped||text.trim();
+  return base.length>48?base.slice(0,48).trim():base;
+}
+
+function buildFallbackFutureDraft(text){
+  const raw=text.trim();
+  const title=cleanDraftTitle(raw);
+  if(MONITOR_DRAFT_RE.test(raw)){
+    return {
+      kind:'monitor',
+      title,
+      motivation:'有新进展或关键变化时自动提醒，无需反复手动刷新查看',
+      steps:[],
+      suggested_reminder:{
+        schedule_kind:'daily',
+        time_of_day:'09:30',
+        schedule_value:'09:30',
+        label:'每天 09:30 自动检查，仅在有新动态时通知'
+      },
+      monitor:{
+        name:title,
+        title,
+        prompt:`请检索并核实以下事项的最新动态与关键进展：${raw}。若没有实质性新变化请静默跳过。`,
+        schedule_kind:'daily',
+        time_of_day:'09:30',
+        schedule_value:'09:30',
+        notify_mode:'on_change'
+      },
+      source:'fallback'
+    };
+  }
+  if(VISION_DRAFT_RE.test(raw)){
+    return {
+      kind:'vision',
+      title,
+      motivation:raw.length<=360?raw:raw.slice(0,360),
+      steps:[
+        `写下「${title.slice(0,18)}」里你最在意的 1-2 个日常画面`,
+        '挑一个本周就能低成本体验的小切片先试一次'
+      ],
+      suggested_reminder:{
+        schedule_kind:'weekly',
+        weekday:0,
+        time_of_day:'20:00',
+        schedule_value:'0 20:00',
+        label:'每周日 20:00 回看一次方向感'
+      },
+      monitor:null,
+      source:'fallback'
+    };
+  }
+  const motivationMatch=raw.match(/(?:为了|因为)([^，,。！？!?]{2,80})/);
+  const motivation=motivationMatch?motivationMatch[1].trim():'';
+  const clauses=raw.split(/[，,；;\n]+/).map(s=>s.trim()).filter(s=>s.length>=4&&s.length<=60);
+  let steps;
+  if(clauses.length>=2){
+    steps=clauses.slice(0,3);
+  }else{
+    const shortTitle=title.length>20?title.slice(0,20)+'…':title;
+    steps=[
+      `明确「${shortTitle}」的完成标准与截止节点`,
+      '拆出最小可启动的第一步并先跑通一版',
+      '安排一次 25 分钟专注推进并记录卡点'
+    ];
+  }
+  const isDaily=/每天|每日/.test(raw);
+  const suggested_reminder=isDaily
+    ?{schedule_kind:'daily',time_of_day:'20:00',schedule_value:'20:00',label:'每天 20:00 轻量确认今日推进'}
+    :{schedule_kind:'weekly',weekday:0,time_of_day:'20:00',schedule_value:'0 20:00',label:'每周日 20:00 复盘目标进展'};
+  return {kind:'goal',title,motivation,steps,suggested_reminder,monitor:null,source:'fallback'};
+}
+
+function sanitizeReminder(candidate,fallback){
+  if(candidate===null)return null;
+  if(!candidate||typeof candidate!=='object'||Array.isArray(candidate))return fallback;
+  const kind=['daily','weekly','interval'].includes(candidate.schedule_kind)?candidate.schedule_kind:null;
+  if(!kind)return fallback;
+  const label=typeof candidate.label==='string'&&candidate.label.trim()?candidate.label.trim().slice(0,80):(fallback?.label||'');
+  if(kind==='daily'){
+    const time=typeof candidate.time_of_day==='string'&&TIME_HM_RE.test(candidate.time_of_day.trim())?candidate.time_of_day.trim():'09:30';
+    return {schedule_kind:'daily',time_of_day:time,schedule_value:time,label:label||`每天 ${time} 提醒`};
+  }
+  if(kind==='weekly'){
+    const weekday=Number.isInteger(candidate.weekday)&&candidate.weekday>=0&&candidate.weekday<=6?candidate.weekday:0;
+    const time=typeof candidate.time_of_day==='string'&&TIME_HM_RE.test(candidate.time_of_day.trim())?candidate.time_of_day.trim():'20:00';
+    return {schedule_kind:'weekly',weekday,time_of_day:time,schedule_value:`${weekday} ${time}`,label:label||`每周提醒 ${time}`};
+  }
+  const mins=Number.isSafeInteger(candidate.interval_minutes)&&candidate.interval_minutes>=15&&candidate.interval_minutes<=10080?candidate.interval_minutes:240;
+  return {schedule_kind:'interval',interval_minutes:mins,schedule_value:String(mins),label:label||`每 ${mins} 分钟检查`};
+}
+
+function sanitizeFutureDraft(parsed,fallback,rawText){
+  if(!parsed||typeof parsed!=='object')return fallback;
+  const kind=['goal','monitor','vision'].includes(parsed.kind)?parsed.kind:fallback.kind;
+  const title=typeof parsed.title==='string'&&parsed.title.trim()?parsed.title.trim().slice(0,120):fallback.title;
+  const motivation=typeof parsed.motivation==='string'?parsed.motivation.trim().slice(0,400):fallback.motivation;
+  const steps=Array.isArray(parsed.steps)
+    ?parsed.steps.filter(s=>typeof s==='string'&&s.trim()).map(s=>s.trim().slice(0,200)).slice(0,5)
+    :fallback.steps;
+  const suggested_reminder=sanitizeReminder(parsed.suggested_reminder,fallback.suggested_reminder);
+  let monitor=null;
+  if(kind==='monitor'){
+    const m=parsed.monitor&&typeof parsed.monitor==='object'&&!Array.isArray(parsed.monitor)?parsed.monitor:{};
+    const mName=typeof m.name==='string'&&m.name.trim()?m.name.trim().slice(0,120):title;
+    const mPrompt=typeof m.prompt==='string'&&m.prompt.trim()?m.prompt.trim().slice(0,1800):`请检索并核实以下事项的最新动态与关键进展：${rawText}。如无实质新变化请静默跳过。`;
+    const mKind=['daily','interval'].includes(m.schedule_kind)?m.schedule_kind:'daily';
+    if(mKind==='interval'){
+      const mins=Number.isSafeInteger(m.interval_minutes)&&m.interval_minutes>=15&&m.interval_minutes<=10080?m.interval_minutes:240;
+      monitor={name:mName,title:mName,prompt:mPrompt,schedule_kind:'interval',interval_minutes:mins,schedule_value:String(mins),notify_mode:'on_change'};
+    }else{
+      const time=typeof m.time_of_day==='string'&&TIME_HM_RE.test(m.time_of_day.trim())?m.time_of_day.trim():'09:30';
+      monitor={name:mName,title:mName,prompt:mPrompt,schedule_kind:'daily',time_of_day:time,schedule_value:time,notify_mode:'on_change'};
+    }
+  }
+  return {
+    kind,
+    title,
+    motivation,
+    steps:kind==='monitor'?[]:(steps.length?steps:fallback.steps),
+    suggested_reminder,
+    monitor,
+    source:'llm'
+  };
+}
+
+async function generateFutureDraft(gateway,text){
+  const fallback=buildFallbackFutureDraft(text);
+  const prompt=[
+    {
+      role:'system',
+      content:`你是 Becoming 未来规划轻量拆解助手。根据用户一句话，判断它最适合归为以下哪一类并输出严格 JSON（不要 Markdown 代码围栏或多余文字）：
+- "monitor"：需要外部信息跟踪/监听动态/报名/开售/价格/新闻变化
+- "vision"：偏生活方式、长期理想状态、探索性愿景
+- "goal"：明确要推进的工作/学习/个人项目目标
+输出格式：
+{"kind":"goal|monitor|vision","title":"简洁标题(<=36字)","motivation":"一句话动机或背景(可空)","steps":["具体可执行步骤1","步骤2","步骤3"],"suggested_reminder":{"schedule_kind":"daily|weekly|interval","time_of_day":"09:30","weekday":0,"label":"简短提醒说明"},"monitor":null}
+若 kind="monitor"，steps 为 []，并填写 monitor:{"name":"监听标题","prompt":"给联网定时任务的明确检索指令","schedule_kind":"daily","time_of_day":"09:30","notify_mode":"on_change"}。`
+    },
+    {role:'user',content:text}
+  ];
+  try{
+    const raw=await gateway.complete(prompt,{signal:AbortSignal.timeout(8000),reasoningEffort:'low'});
+    const parsed=parseJsonObjectFromText(raw);
+    if(!parsed)return fallback;
+    return sanitizeFutureDraft(parsed,fallback,text);
+  }catch{
+    return fallback;
+  }
+}
+
+function normalizeLineKey(line){
+  return String(line||'').toLowerCase().replace(/^[-*+•\d.、\s]+/,'').replace(/\s+/g,' ').trim();
+}
+
+function mergeLearningNotesFallback(existingNotes,excerpt){
+  const base=String(existingNotes||'').replace(/\r\n/g,'\n').trim();
+  const rawLines=String(excerpt||'').replace(/\r\n/g,'\n').split('\n').map(l=>l.trim()).filter(Boolean);
+  const seen=new Set(base.split('\n').map(normalizeLineKey).filter(Boolean));
+  const novel=[];
+  for(const line of rawLines){
+    const key=normalizeLineKey(line);
+    if(!key||seen.has(key))continue;
+    seen.add(key);
+    novel.push(line);
+  }
+  if(!novel.length)return base.slice(0,4000);
+  const formatted=novel.map(line=>/^(?:#{1,4}\s|[-*+]\s|\d+\.\s|>\s)/.test(line)?line:`- ${line}`).join('\n');
+  if(!base)return formatted.slice(0,4000);
+  const combined=`${base}\n\n### 新补充要点\n${formatted}`;
+  return combined.length<=4000?combined:combined.slice(0,4000).trimEnd();
+}
+
+async function mergeLearningNotes(gateway,record,excerpt){
+  const fallback=mergeLearningNotesFallback(record.notes,excerpt);
+  const prompt=[
+    {
+      role:'system',
+      content:'你是学习笔记整理助手。请把新的对话要点有机合并、去重地融入用户现有的学习笔记中，保留全部有效旧内容，输出结构清晰的简洁 Markdown 笔记正文（总长度严格不超过 3800 字）。只输出合并后的笔记正文，不要解释说明或代码块围栏。'
+    },
+    {
+      role:'user',
+      content:`【学习主题】${record.topic}\n【学习意图】${record.intention||'无'}\n\n【现有笔记】\n${record.notes||'（暂无）'}\n\n【本次新对话要点】\n${excerpt}`
+    }
+  ];
+  try{
+    const raw=await gateway.complete(prompt,{signal:AbortSignal.timeout(10000),reasoningEffort:'low'});
+    const cleaned=String(raw||'').trim().replace(/^```(?:markdown|md)?\s*|\s*```$/gi,'').trim();
+    if(!cleaned)return {merged_notes:fallback,source:'fallback'};
+    return {merged_notes:cleaned.slice(0,4000),source:'llm'};
+  }catch{
+    return {merged_notes:fallback,source:'fallback'};
+  }
+}
+
+function json(res,status,body,extraHeaders={}){
+  res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...extraHeaders});
+  res.end(JSON.stringify(body));
+}
 function event(res,name,data){if(!res.destroyed&&!res.writableEnded)res.write('event: '+name+'\ndata: '+JSON.stringify(data)+'\n\n');}
-async function body(req){
-  let data='';for await(const chunk of req){data+=chunk;if(Buffer.byteLength(data)>100000)throw Error('Request too large');}
+async function body(req,maxBytes=100000){
+  let data='';for await(const chunk of req){data+=chunk;if(Buffer.byteLength(data)>maxBytes)throw Error('Request too large');}
   return JSON.parse(data);
 }
+function isHttpsRequest(req){
+  return publicOriginRaw.startsWith('https://')||String(req.headers['x-forwarded-proto']||'').split(',')[0].trim()==='https';
+}
+function sessionCookieHeader(req,token,maxAgeSeconds){
+  const secure=isHttpsRequest(req)?'; Secure':'';
+  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAgeSeconds}${secure}`;
+}
+function clientKey(req){
+  const forwarded=String(req.headers['x-forwarded-for']||'').split(',')[0].trim();
+  return forwarded||req.socket?.remoteAddress||'local';
+}
+
 createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Content-Security-Policy',"default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
-  if(req.headers.host!==host||(req.headers.origin&&req.headers.origin!=='http://'+host))return json(res,403,{error:'Forbidden origin'});
+  const expectedOrigin=allowedOriginByHost.get(req.headers.host);
+  if(!expectedOrigin||(req.headers.origin&&req.headers.origin!==expectedOrigin))return json(res,403,{error:'Forbidden origin'});
   const url=new URL(req.url,'http://'+host),p=url.pathname;
+
+  if((req.method==='GET'||req.method==='HEAD')&&p==='/favicon.ico'){
+    res.writeHead(204,{'Cache-Control':'public, max-age=86400'});
+    return res.end();
+  }
+  if(req.method==='GET'&&publicAssets.has(p)){
+    const [type,file]=publicAssets.get(p);
+    try{
+      const content=readFileSync(new URL('../web/'+file,import.meta.url));
+      res.writeHead(200,{'Content-Type':type,'Cache-Control':'no-store'});
+      return res.end(content);
+    }catch{
+      return json(res,404,{error:'Asset not found'});
+    }
+  }
+
+  const sessionToken=authEnabled?parseCookie(req.headers.cookie,SESSION_COOKIE):null;
+  const currentUser=authEnabled&&sessionToken?authStore.authenticateToken(sessionToken):null;
+
+  if(req.method==='GET'&&p==='/login'){
+    if(!authEnabled||currentUser){
+      res.writeHead(302,{Location:'/','Cache-Control':'no-store'});
+      return res.end();
+    }
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});
+    return res.end(readFileSync(new URL('../web/login.html',import.meta.url)));
+  }
+  if(req.method==='GET'&&p==='/'){
+    if(authEnabled&&!currentUser){
+      res.writeHead(302,{Location:'/login','Cache-Control':'no-store'});
+      return res.end();
+    }
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});
+    return res.end(readFileSync(new URL('../web/index.html',import.meta.url)));
+  }
+
+  const validProductMutation=()=>req.headers.origin===expectedOrigin&&(req.method==='DELETE'||req.headers['content-type']?.startsWith('application/json'));
+
+  if(req.method==='GET'&&p==='/api/auth/me'){
+    return json(res,200,{
+      authenticated:!authEnabled||!!currentUser,
+      auth_enabled:authEnabled,
+      invite_required:authEnabled?authStore.inviteRequired:false,
+      user:currentUser
+    });
+  }
+  if(req.method==='POST'&&p==='/api/auth/register'){
+    if(!authEnabled)return json(res,404,{error:'Auth disabled'});
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    if(!authLimiter.check('reg:'+clientKey(req)))return json(res,429,{error:'操作过于频繁，请稍后再试'});
+    try{
+      const result=authStore.register(await body(req,16000));
+      return json(res,201,{user:result.user},{'Set-Cookie':sessionCookieHeader(req,result.token,2592000)});
+    }catch(error){
+      return json(res,400,{error:error?.message||'注册失败'});
+    }
+  }
+  if(req.method==='POST'&&p==='/api/auth/login'){
+    if(!authEnabled)return json(res,404,{error:'Auth disabled'});
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    if(!authLimiter.check('login:'+clientKey(req)))return json(res,429,{error:'尝试次数过多，请稍后再试'});
+    try{
+      const result=authStore.login(await body(req,16000));
+      return json(res,200,{user:result.user},{'Set-Cookie':sessionCookieHeader(req,result.token,2592000)});
+    }catch(error){
+      return json(res,401,{error:error?.message||'账号或密码错误'});
+    }
+  }
+  if(req.method==='POST'&&p==='/api/auth/logout'){
+    if(req.headers.origin!==expectedOrigin)return json(res,403,{error:'Invalid request origin'});
+    if(authEnabled&&sessionToken)authStore.revokeToken(sessionToken);
+    return json(res,200,{ok:true},{'Set-Cookie':sessionCookieHeader(req,'',0)});
+  }
+
+  if(authEnabled&&!currentUser){
+    return json(res,401,{error:'请先登录',code:'auth_required'});
+  }
+
+  const runtime=authEnabled?runtimeManager.get(currentUser.id):defaultRuntime;
+  const {store,assetStore,memory,understanding,growth,taskStore,archiveStore,pushService,compactor,agent,scheduler}=runtime;
+
   if(req.method==='GET'&&p.startsWith('/api/assets/')){
     const id=p.slice('/api/assets/'.length);
     const found=assetStore.read(id);if(!found)return json(res,404,{error:'Asset not found'});
     res.writeHead(200,{'Content-Type':found.asset.mime_type,'Content-Length':found.buffer.length,'Cache-Control':'private, max-age=3600','X-Content-Type-Options':'nosniff'});
     return res.end(found.buffer);
   }
-  if(req.method==='GET'&&assets.has(p)){
-    const [type,file]=assets.get(p);res.writeHead(200,{'Content-Type':type,'Cache-Control':'no-store'});return res.end(readFileSync(new URL('../web/'+file,import.meta.url)));
-  }
   if(p==='/api/meaning-explorations'){
     if(req.method==='GET')return json(res,200,{explorations:store.meaningExplorations()});
     if(req.method==='POST'){
-      if(req.headers.origin!=='http://'+host||!req.headers['content-type']?.startsWith('application/json'))return json(res,403,{error:'Invalid request origin'});
+      if(req.headers.origin!==expectedOrigin||!req.headers['content-type']?.startsWith('application/json'))return json(res,403,{error:'Invalid request origin'});
       try{await body(req);return json(res,201,{exploration:store.createMeaningExploration()});}catch{return json(res,400,{error:'Unable to create exploration'});}
     }
   }
@@ -65,7 +470,7 @@ createServer(async(req,res)=>{
     return /^(?:review:[0-9a-f-]{36}|self:[a-z-]{1,40})$/.test(scene);
   };
   if(p==='/api/workspace-conversations'&&req.method==='POST'){
-    if(req.headers.origin!=='http://'+host||!req.headers['content-type']?.startsWith('application/json'))return json(res,403,{error:'Invalid request origin'});
+    if(req.headers.origin!==expectedOrigin||!req.headers['content-type']?.startsWith('application/json'))return json(res,403,{error:'Invalid request origin'});
     try{const {scene}=await body(req);if(!validWorkspace(scene))return json(res,404,{error:'Workspace not found'});return json(res,200,{conversation_id:store.ensureWorkspaceConversation(scene)});}
     catch{return json(res,400,{error:'Invalid workspace'});}
   }
@@ -95,32 +500,37 @@ createServer(async(req,res)=>{
   }
   if(req.method==='GET'&&p==='/api/status'){const instruction=store.getInstructions(conversationId);return json(res,200,{jobs:store.jobCounts(),memoryEnabled:!!memory,conversationId,sessionInstruction:instruction?{active:true,version:instruction.version,characters:Array.from(instruction.content).length}: {active:false}});}
 
-  const validProductMutation=()=>req.headers.origin==='http://'+host&&(req.method==='DELETE'||req.headers['content-type']?.startsWith('application/json'));
   if(req.method==='GET'&&p==='/api/model-status'){
     try{const response=await fetch(gateway.url+'/health',{redirect:'error',signal:AbortSignal.timeout(3000)});const data=await response.json();return json(res,200,{gateway_reachable:response.ok&&data.ok===true,model_configured:typeof data.model_configured==='boolean'?data.model_configured:null});}
     catch{return json(res,200,{gateway_reachable:false,model_configured:null});}
   }
+  if(req.method==='GET'&&p==='/api/models'){
+    try{return json(res,200,await gateway.models({signal:AbortSignal.timeout(8000)}));}
+    catch{return json(res,200,{default_model:null,models:[]});}
+  }
   if(req.method==='POST'&&p==='/api/model-test'){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
-    try{await body(req);await gateway.complete([{role:'user',content:'Reply OK.'}],{signal:AbortSignal.timeout(15000)});return json(res,200,{ok:true});}
-    catch{return json(res,200,{ok:false});}
+    try{
+      const payload=await body(req);
+      const requestedModel=payload?.model??null;
+      if(requestedModel!==null&&(typeof requestedModel!=='string'||!/^[A-Za-z0-9._:/-]{1,128}$/.test(requestedModel)))return json(res,400,{ok:false,error:'Invalid model'});
+      await gateway.complete([{role:'user',content:'Reply OK.'}],{signal:AbortSignal.timeout(30000),model:requestedModel});
+      return json(res,200,{ok:true,...(requestedModel?{model:requestedModel}:{})});
+    }catch(error){return json(res,200,{ok:false,error:error?.message||'Model test failed'});}
   }
   const compassPayload=()=>{
     const data=store.lifeCompass();
-    // Growth and personal data live in separate SQLite files. Ignore links
-    // to deleted goals (including deletions performed by the agent).
     return {...data,links:data.links.filter(link=>{try{growth.store.goal(link.goal_id);return true;}catch{return false;}})};
   };
   if(req.method==='GET'&&p==='/api/local-data/export'){
     try{
-      const payload={format:'becoming-text-export-v1',exported_at:new Date().toISOString(),conversations:store.conversations().map(conversation=>({...conversation,turns:store.history(-1,conversation.id)})),goals:growth.store.db.prepare('SELECT * FROM growth_items ORDER BY id').all(),learning_records:store.db.prepare('SELECT * FROM learning_records ORDER BY created_at').all(),practice_records:store.db.prepare('SELECT * FROM practice_records ORDER BY created_at').all(),fragments:store.fragments(),life_compass:compassPayload(),memories:memory?.list()||[],understanding:understanding?.list().map(claim=>understanding.payload(claim))||[]};
+      const payload={format:'becoming-text-export-v1',exported_at:new Date().toISOString(),conversations:store.conversations().map(conversation=>({...conversation,turns:store.history(-1,conversation.id)})),goals:growth.store.db.prepare('SELECT * FROM growth_items ORDER BY id').all(),learning_records:store.db.prepare('SELECT * FROM learning_records ORDER BY created_at').all(),practice_records:store.db.prepare('SELECT * FROM practice_records ORDER BY created_at').all(),fragments:store.fragments(),chat_archives:archiveStore.listAll(),scheduled_tasks:taskStore.list(),life_compass:compassPayload(),memories:memory?.list()||[],understanding:understanding?.list().map(claim=>understanding.payload(claim))||[]};
       res.setHeader('Content-Disposition','attachment; filename="becoming-text-data.json"');return json(res,200,payload);
     }catch{return json(res,500,{error:'Unable to export local text data'});}
   }
   if(req.method==='DELETE'&&p==='/api/local-data/daily-chat'){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
-    // Queue the deletion behind any currently running agent request.
-    const operation=agent.tail.then(()=>{growth.cancel('default');store.deleteConversation('default');});
+    const operation=agent.tail.then(()=>{growth.cancel('default');compactor?.clear('default');store.deleteConversation('default');});
     agent.tail=operation.catch(()=>{});
     try{await operation;return json(res,200,{deleted:true});}
     catch{return json(res,500,{error:'Unable to clear daily chat'});}
@@ -142,6 +552,55 @@ createServer(async(req,res)=>{
       return json(res,200,compassPayload());
     }catch{return json(res,400,{error:'Invalid goal or dimension'});}
   }
+  if(req.method==='GET'&&p==='/api/future/overview'){
+    try{
+      const compass=compassPayload();
+      const dimensionsById=new Map(compass.dimensions.map(d=>[d.id,d]));
+      const goalDimensionMap=new Map(compass.links.map(link=>[link.goal_id,link.dimension_id]));
+      const rawGoals=growth.store.listGoals({limit:200});
+      const counts=Object.fromEntries(compass.dimensions.map(d=>[d.id,0]));
+      const goals=rawGoals.map(goal=>{
+        const dimId=goalDimensionMap.get(goal.id)??null;
+        const dim=dimId&&dimensionsById.get(dimId)?dimensionsById.get(dimId):null;
+        if(dimId&&!['completed','abandoned'].includes(goal.status))counts[dimId]=(counts[dimId]||0)+1;
+        return {...goal,dimension_id:dimId,dimension:dim?{id:dim.id,name:dim.name}:null};
+      });
+      const next_actions=growth.store.listPendingActions({goalDimensionMap,dimensionsById,limit:100});
+      const monitors=taskStore.list({limit:100})
+        .filter(task=>task.notify_mode==='on_change')
+        .map(task=>{
+          const latestRun=taskStore.runs(task.id,{limit:1})[0]||null;
+          return {
+            ...task,
+            title:task.name,
+            last_run_at:latestRun?.started_at??task.last_run_at??null,
+            last_status:latestRun?.status??task.last_status??null,
+            last_summary:latestRun?(latestRun.output_preview||latestRun.push_summary||latestRun.error||''):''
+          };
+        });
+      const dimensions=compass.dimensions.map(d=>({...d,active_goal_count:counts[d.id]||0}));
+      return json(res,200,{
+        goals,
+        next_actions,
+        monitors,
+        compass:{...compass,dimensions,dimension_goal_counts:counts},
+        dimensions
+      });
+    }catch{
+      return json(res,500,{error:'Unable to load future overview'});
+    }
+  }
+  if(req.method==='POST'&&p==='/api/future/draft'){
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    let text;
+    try{
+      const input=await body(req,16000);
+      if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>k!=='text')||typeof input.text!=='string')throw Error();
+      text=input.text.trim();
+      if(!text||text.length>2000)throw Error();
+    }catch{return json(res,400,{error:'Invalid draft text'});}
+    return json(res,200,await generateFutureDraft(gateway,text));
+  }
   if(req.method==='GET'&&p==='/api/goals'){
     try{return json(res,200,{goals:growth.store.read('list_goals',{offset:0}).items});}
     catch{return json(res,500,{error:'Unable to load goals'});}
@@ -153,8 +612,13 @@ createServer(async(req,res)=>{
   }
   if(req.method==='POST'&&p==='/api/goals'){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
-    try{const input=await body(req),result=growth.store.apply(growth.store.prepare('create_goal',{text:input.text,...(Object.hasOwn(input,'motivation')?{motivation:input.motivation}:{})}));return json(res,201,{goal:result.record});}
-    catch{return json(res,400,{error:'Unable to create goal'});}
+    try{
+      const input=await body(req);
+      if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['text','motivation','status'].includes(k)))throw Error('Invalid goal input');
+      const args={text:input.text,...(Object.hasOwn(input,'motivation')?{motivation:input.motivation}:{}),...(Object.hasOwn(input,'status')?{status:input.status}:{})};
+      const result=growth.store.apply(growth.store.prepare('create_goal',args));
+      return json(res,201,{goal:result.record});
+    }catch{return json(res,400,{error:'Unable to create goal'});}
   }
   const goalConclusionMatch=p.match(/^\/api\/goals\/(\d+)\/conclusion$/);
   if(req.method==='POST'&&goalConclusionMatch){
@@ -166,8 +630,14 @@ createServer(async(req,res)=>{
   if(req.method==='POST'&&goalChildMatch){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
     try{
-      const input=await body(req),tool=goalChildMatch[2]==='actions'?'create_action':'record_reflection';
-      const result=growth.store.apply(growth.store.prepare(tool,{goal_id:Number(goalChildMatch[1]),text:input.text}));
+      const input=await body(req),isAction=goalChildMatch[2]==='actions',tool=isAction?'create_action':'record_reflection';
+      if(!input||typeof input!=='object'||Array.isArray(input))throw Error('Invalid goal child input');
+      const allowedKeys=isAction?['text','due_date','pinned_today']:['text'];
+      if(Object.keys(input).some(k=>!allowedKeys.includes(k)))throw Error('Unexpected goal child field');
+      const args={goal_id:Number(goalChildMatch[1]),text:input.text};
+      if(isAction&&Object.hasOwn(input,'due_date'))args.due_date=input.due_date;
+      if(isAction&&Object.hasOwn(input,'pinned_today'))args.pinned_today=input.pinned_today;
+      const result=growth.store.apply(growth.store.prepare(tool,args));
       return json(res,201,{record:result.record});
     }catch{return json(res,400,{error:'Unable to add goal record'});}
   }
@@ -175,10 +645,14 @@ createServer(async(req,res)=>{
   if(req.method==='PATCH'&&goalItemMatch){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
     try{
-      const input=await body(req),args={id:Number(goalItemMatch[1])};
+      const input=await body(req);
+      if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['text','status','motivation','due_date','pinned_today'].includes(k)))throw Error('Invalid goal item patch');
+      const args={id:Number(goalItemMatch[1])};
       if(Object.hasOwn(input,'text'))args.text=input.text;
       if(Object.hasOwn(input,'status'))args.status=input.status;
       if(Object.hasOwn(input,'motivation'))args.motivation=input.motivation;
+      if(Object.hasOwn(input,'due_date'))args.due_date=input.due_date;
+      if(Object.hasOwn(input,'pinned_today'))args.pinned_today=input.pinned_today;
       const result=growth.store.apply(growth.store.prepare('update_item',args));
       return json(res,200,{record:result.record});
     }catch{return json(res,400,{error:'Unable to update goal record'});}
@@ -196,6 +670,20 @@ createServer(async(req,res)=>{
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
     try{return json(res,201,{record:store.createLearningRecord(await body(req))});}
     catch{return json(res,400,{error:'Unable to create learning record'});}
+  }
+  const learningMergeMatch=p.match(/^\/api\/learning\/([0-9a-f-]{36})\/merge-notes$/i);
+  if(req.method==='POST'&&learningMergeMatch){
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    const record=store.learningRecord(learningMergeMatch[1]);
+    if(!record)return json(res,404,{error:'Learning record not found'});
+    let excerpt;
+    try{
+      const input=await body(req,32000);
+      if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>k!=='excerpt')||typeof input.excerpt!=='string')throw Error();
+      excerpt=input.excerpt.trim();
+      if(!excerpt||excerpt.length>8000)throw Error();
+    }catch{return json(res,400,{error:'Invalid notes excerpt'});}
+    return json(res,200,await mergeLearningNotes(gateway,record,excerpt));
   }
   const learningMatch=p.match(/^\/api\/learning\/([0-9a-f-]{36})$/i);
   if(req.method==='PATCH'&&learningMatch){
@@ -235,9 +723,11 @@ createServer(async(req,res)=>{
   }
   if(req.method==='GET'&&p==='/api/past'){
     try{
+      const range=parsePastRange(url.searchParams);
       const goals=growth.store.read('list_goals',{offset:0}).items.map(goal=>({...goal,entries:growth.store.read('get_goal',{goal_id:goal.id,offset:0}).items}));
-      return json(res,200,{learning_records:store.learningRecords(100),practice_records:store.practiceRecords(100),fragments:store.fragments(),goals,meaning_explorations:store.meaningExplorations()});
-    }catch{return json(res,500,{error:'Unable to load personal history'});}
+      const snapshot={learning_records:store.learningRecords(100),practice_records:store.practiceRecords(100),fragments:store.fragments(),chat_archives:store.listChatArchivesForPast({limit:200}),goals,meaning_explorations:store.meaningExplorations()};
+      return json(res,200,{...filterPastSnapshot(snapshot,range),range:{from:range.from,to:range.to}});
+    }catch(error){return json(res,error?.message==='Invalid history date range'?400:500,{error:error?.message==='Invalid history date range'?'Invalid history date range':'Unable to load personal history'});}
   }
   if(req.method==='GET'&&p==='/api/memories')return json(res,200,{memories:memory?.list()||[]});
   if(req.method==='GET'&&p==='/api/understanding')return json(res,200,{claims:understanding?.list()||[]});
@@ -252,16 +742,192 @@ createServer(async(req,res)=>{
     catch{return json(res,409,{error:'理解已变化，或修订内容不符合要求，请重新读取后尝试'});}
   }
   if(req.method==='GET'&&p==='/api/jobs')return json(res,200,{jobs:store.jobs()});
-  if(req.method==='POST'&&p==='/api/chat/stream'){
-    if(req.headers.origin!=='http://'+host||!req.headers['content-type']?.startsWith('application/json'))return json(res,403,{error:'Invalid request origin'});
-    let input,requestId,context=null;
+  if(p==='/api/scheduled-tasks'){
+    if(req.method==='GET'){
+      try{return json(res,200,{tasks:taskStore.list()});}
+      catch{return json(res,500,{error:'Unable to load scheduled tasks'});}
+    }
+    if(req.method==='POST'){
+      if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+      try{return json(res,201,{task:taskStore.create(normalizeScheduledTaskPayload(await body(req)))});}
+      catch(error){return json(res,400,{error:error?.message||'Unable to create scheduled task'});}
+    }
+  }
+  const scheduledTaskRunsMatch=p.match(/^\/api\/scheduled-tasks\/([0-9a-f-]{36})\/runs$/i);
+  if(req.method==='GET'&&scheduledTaskRunsMatch){
     try{
-      const b=await body(req);input=b.text;requestId=b.request_id;context=b.context??null;
-      if(typeof input!=='string'||!input.trim()||input.length>16000||typeof requestId!=='string'||!/^[0-9a-f-]{36}$/i.test(requestId))throw Error();
+      const id=scheduledTaskRunsMatch[1];
+      return json(res,200,{task:taskStore.get(id),runs:taskStore.runs(id,{limit:50})});
+    }catch(error){
+      return json(res,error?.message==='Scheduled task not found'?404:400,{error:error?.message||'Unable to load task runs'});
+    }
+  }
+  const scheduledTaskRunNowMatch=p.match(/^\/api\/scheduled-tasks\/([0-9a-f-]{36})\/run$/i);
+  if(req.method==='POST'&&scheduledTaskRunNowMatch){
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    try{
+      const result=await scheduler.executeTask(scheduledTaskRunNowMatch[1],{trigger:'manual'});
+      return json(res,200,result);
+    }catch(error){
+      const msg=error?.message||'Unable to execute scheduled task';
+      const code=msg==='Scheduled task not found'?404:msg==='Scheduled task is already running'?409:500;
+      return json(res,code,{error:msg});
+    }
+  }
+  const scheduledTaskMatch=p.match(/^\/api\/scheduled-tasks\/([0-9a-f-]{36})$/i);
+  if(scheduledTaskMatch){
+    const id=scheduledTaskMatch[1];
+    if(req.method==='PATCH'){
+      if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+      try{
+        const existing=taskStore.get(id);
+        return json(res,200,{task:taskStore.update(id,normalizeScheduledTaskPayload(await body(req),existing))});
+      }catch(error){return json(res,error?.message==='Scheduled task not found'?404:400,{error:error?.message||'Unable to update scheduled task'});}
+    }
+    if(req.method==='DELETE'){
+      if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+      return taskStore.delete(id)?json(res,200,{deleted:true}):json(res,404,{error:'Scheduled task not found'});
+    }
+  }
+  if(req.method==='GET'&&p==='/api/events'){
+    const clientId=(url.searchParams.get('client_id')||'').slice(0,80)||null;
+    const activeInChat=url.searchParams.get('active_in_chat')==='1';
+    const conv=url.searchParams.get('conversation')||'default';
+    res.writeHead(200,{
+      'Content-Type':'text/event-stream; charset=utf-8',
+      'Cache-Control':'no-cache, no-transform',
+      'Connection':'keep-alive',
+      'X-Accel-Buffering':'no'
+    });
+    res.flushHeaders?.();
+    event(res,'ready',{connected:true});
+    const unregister=pushService.registerClient((name,payload)=>{
+      if(!res.writableEnded)event(res,name,payload);
+    },{activeInChat,conversationId:conv,clientId});
+    const ping=setInterval(()=>{
+      if(!res.writableEnded)res.write(': ping\n\n');
+    },25000);
+    ping.unref?.();
+    const cleanup=()=>{
+      clearInterval(ping);
+      unregister();
+    };
+    req.on('close',cleanup);
+    res.on('close',cleanup);
+    return;
+  }
+  if(req.method==='POST'&&p==='/api/presence'){
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    try{
+      const data=await body(req);
+      pushService.recordPresence(data?.client_id||'default-tab',{
+        activeInChat:Boolean(data?.active_in_chat),
+        conversationId:typeof data?.conversation_id==='string'?data.conversation_id:'default'
+      });
+      return json(res,200,{ok:true});
+    }catch{return json(res,400,{error:'Invalid presence payload'});}
+  }
+  if(req.method==='GET'&&p==='/api/push/config'){
+    return json(res,200,{
+      settings:pushService.getSettings(),
+      channels:pushService.listChannels({includeEndpoint:false}),
+      kinds:PUSH_CHANNEL_KINDS,
+      deliveries:pushService.listDeliveries({limit:20}),
+      known_items_count:pushService.listKnownItems({limit:200}).length
+    });
+  }
+  if(req.method==='PATCH'&&p==='/api/push/settings'){
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    try{return json(res,200,{settings:pushService.updateSettings(await body(req))});}
+    catch(error){return json(res,400,{error:error?.message||'Unable to update push settings'});}
+  }
+  if(p==='/api/push/channels'){
+    if(req.method==='GET')return json(res,200,{channels:pushService.listChannels({includeEndpoint:false})});
+    if(req.method==='POST'){
+      if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+      try{return json(res,201,{channel:await pushService.createChannel(await body(req))});}
+      catch(error){return json(res,400,{error:error?.message||'Unable to create push channel'});}
+    }
+  }
+  const pushChannelTestMatch=p.match(/^\/api\/push\/channels\/([0-9a-f-]{36})\/test$/i);
+  if(req.method==='POST'&&pushChannelTestMatch){
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    try{return json(res,200,await pushService.testChannel(pushChannelTestMatch[1]));}
+    catch(error){
+      const msg=error?.message||'推送测试失败';
+      return json(res,msg==='Push channel not found'?404:400,{ok:false,error:msg});
+    }
+  }
+  const pushChannelMatch=p.match(/^\/api\/push\/channels\/([0-9a-f-]{36})$/i);
+  if(pushChannelMatch){
+    const id=pushChannelMatch[1];
+    if(req.method==='PATCH'){
+      if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+      try{return json(res,200,{channel:await pushService.updateChannel(id,await body(req))});}
+      catch(error){
+        const msg=error?.message||'Unable to update push channel';
+        return json(res,msg==='Push channel not found'?404:400,{error:msg});
+      }
+    }
+    if(req.method==='DELETE'){
+      if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+      return pushService.deleteChannel(id)?json(res,200,{deleted:true}):json(res,404,{error:'Push channel not found'});
+    }
+  }
+  if(p==='/api/chat-archives'){
+    if(req.method==='GET'){
+      try{
+        const category=url.searchParams.get('category')||null;
+        const query=url.searchParams.get('q')||null;
+        return json(res,200,{archives:archiveStore.list(conversationId,{category,query}),receipts:archiveStore.receipts(conversationId)});
+      }catch(error){
+        return json(res,400,{error:error?.message||'Unable to load chat archives'});
+      }
+    }
+    if(req.method==='POST'){
+      if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+      try{
+        const result=archiveStore.create(await body(req),conversationId);
+        return json(res,result.already_applied?200:201,{archive:result.archive,already_applied:result.already_applied,receipts:archiveStore.receipts(conversationId)});
+      }catch(error){
+        return json(res,400,{error:error?.message||'Unable to save archive card'});
+      }
+    }
+  }
+  const chatArchiveMatch=p.match(/^\/api\/chat-archives\/([0-9a-f-]{36})$/i);
+  if(chatArchiveMatch){
+    const id=chatArchiveMatch[1];
+    if(req.method==='PATCH'){
+      if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+      try{
+        const result=archiveStore.update(id,await body(req),conversationId);
+        return json(res,200,{archive:result.archive,already_applied:result.already_applied,receipts:archiveStore.receipts(conversationId)});
+      }catch(error){
+        const msg=error?.message||'Unable to update archive card';
+        return json(res,msg==='Archive card not found'?404:400,{error:msg});
+      }
+    }
+    if(req.method==='DELETE'){
+      if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+      return archiveStore.delete(id,conversationId)
+        ?json(res,200,{deleted:true,receipts:archiveStore.receipts(conversationId)})
+        :json(res,404,{error:'Archive card not found'});
+    }
+  }
+  if(req.method==='POST'&&p==='/api/chat/stream'){
+    if(req.headers.origin!==expectedOrigin||!req.headers['content-type']?.startsWith('application/json'))return json(res,403,{error:'Invalid request origin'});
+    let input,requestId,context=null,selectedModel=null,chatStyle=null,reasoningEffort=null;
+    try{
+      const b=await body(req,5_000_000);input=b.text;requestId=b.request_id;context=b.context??null;selectedModel=b.model??null;chatStyle=b.style??null;reasoningEffort=b.reasoning_effort??null;
+      if(typeof input!=='string'||!input.trim()||typeof requestId!=='string'||!/^[0-9a-f-]{36}$/i.test(requestId))throw Error();
+      if(selectedModel!==null&&(typeof selectedModel!=='string'||!/^[A-Za-z0-9._:/-]{1,128}$/.test(selectedModel)))throw Error();
+      if(chatStyle!==null&&(typeof chatStyle!=='string'||!['warm','playful','direct','calm'].includes(chatStyle)))throw Error();
+      if(reasoningEffort!==null&&(typeof reasoningEffort!=='string'||!['low','medium','high'].includes(reasoningEffort)))throw Error();
       if(context!==null){
-        if(typeof context!=='object'||Array.isArray(context)||Object.keys(context).some(key=>!['instruction','data'].includes(key)))throw Error();
+        if(typeof context!=='object'||Array.isArray(context)||Object.keys(context).some(key=>!['instruction','data','disable_memory','disable_understanding'].includes(key)))throw Error();
         if(context.instruction!==undefined&&(typeof context.instruction!=='string'||context.instruction.length>6000))throw Error();
         if(context.data!==undefined&&(!context.data||typeof context.data!=='object'))throw Error();
+        for(const key of ['disable_memory','disable_understanding'])if(context[key]!==undefined&&typeof context[key]!=='boolean')throw Error();
         if(Buffer.byteLength(JSON.stringify(context))>40000)throw Error();
       }
     }catch{return json(res,400,{error:'Invalid input'});}
@@ -271,7 +937,7 @@ createServer(async(req,res)=>{
     res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-cache, no-transform','Connection':'keep-alive','X-Accel-Buffering':'no'});
     res.flushHeaders?.();
     try{
-      const turn=await agent.replyStream(input,conversationId,{signal:controller.signal,requestId,context,onToken:token=>event(res,'token',{text:token})});
+      const turn=await agent.replyStream(input,conversationId,{signal:controller.signal,requestId,context,model:selectedModel,style:chatStyle,reasoningEffort,onToken:token=>event(res,'token',{text:token}),onReasoning:text=>event(res,'reasoning',{text}),onStatus:status=>event(res,'status',status)});
       if(!controller.signal.aborted)event(res,'done',{turn});
     }catch(error){
       if(!controller.signal.aborted)event(res,'error',{message:error?.name==='AbortError'?'回复已停止':'暂时无法获取回复，请检查模型服务后重试'});

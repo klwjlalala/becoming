@@ -110,7 +110,7 @@ def run_product_case(browser, base):
         page.locator('[data-action="first-run-dismiss"]').click()
         expect(page.locator(".first-run-intro")).to_have_count(0)
         page.locator('[data-nav="future"]').click()
-        expect(page.locator(".porch h1")).to_have_text("未来")
+        expect(page.locator("#product-stage h1")).to_have_text("未来")
         expect(page.locator(".topbar")).to_have_count(0)
         expect(page.locator("#goal-create-form")).to_be_hidden()
         page.locator('[data-action="new-goal"]').click()
@@ -127,22 +127,25 @@ def run_product_case(browser, base):
         with page.expect_response(lambda res: res.request.method == "POST" and res.url.endswith("/api/goals")) as created_goal:
             page.locator("#goal-create-form button[type=submit]").click()
         assert created_goal.value.status == 201
+        page.locator('.goal-modern-open').filter(has_text="开发一款自己的游戏").first.click()
         expect(page.locator(".goal-detail-header h2")).to_contain_text("开发一款自己的游戏")
 
-        page.locator("#goal-motivation").fill("自由创作")
-        page.locator("#goal-motivation-form button").click()
+        with page.expect_response(lambda res: res.request.method == "PATCH" and "/api/goals/items/" in res.url) as saved_motivation:
+            page.locator("#goal-motivation").fill("自由创作")
+        assert saved_motivation.value.status == 200
         expect(page.locator("#goal-motivation")).to_have_value("自由创作")
+        expect(page.locator("#goal-motivation-save-state")).to_have_text("已保存")
         page.locator("#goal-status").select_option("exploring")
         expect(page.locator("#goal-status")).to_have_value("exploring")
-        page.locator("#goal-action-form input").fill("完成一个可运行的原型")
+        page.locator("#goal-action-form input").first.fill("完成一个可运行的原型")
         with page.expect_response(lambda res: res.request.method == "POST" and "/actions" in res.url) as created_action:
-            page.locator("#goal-action-form button").click()
+            page.locator("#goal-action-form button[type=submit]").click()
         assert created_action.value.status == 201
         expect(page.locator(".record-row")).to_contain_text("完成一个可运行的原型")
 
         page.locator("#goal-reflection-form textarea").fill("第一次原型测试成功")
         with page.expect_response(lambda res: res.request.method == "POST" and "/reflections" in res.url) as created_reflection:
-            page.locator("#goal-reflection-form button").click()
+            page.locator("#goal-reflection-form button[type=submit]").click()
         assert created_reflection.value.status == 201
         expect(page.locator(".reflection-row")).to_contain_text("第一次原型测试成功")
 
@@ -160,7 +163,6 @@ def run_product_case(browser, base):
         expect(page.locator(".turn-group .assistant .message-bubble").last).to_contain_text("测试回复")
         expect(page.locator(".message-row.user .message-bubble").last).to_contain_text("我想和你聊聊这个目标：开发一款自己的游戏")
         assert "开发一款自己的游戏" in Gateway.requests[-1]["messages"][0]["content"]
-        expect(page.locator(".primary-nav")).to_be_hidden()
         expect(page.locator("#chat-context-label")).to_have_text("开发一款自己的游戏")
         expect(page.locator("#stop-button")).to_be_hidden()
         page.get_by_role("button",name="采纳为下一步").click()
@@ -172,8 +174,9 @@ def run_product_case(browser, base):
         expect(page.locator(".record-row").filter(has_text="收录的一条行动")).to_be_visible()
         expect(page.locator("#goal-action-list .record-row").first).to_contain_text("收录的一条行动")
         expect(page.locator("#goal-action-list .record-row").last).to_have_class("record-row action-settled")
-        page.once("dialog",lambda dialog:dialog.accept())
         page.locator(".record-row").filter(has_text="收录的一条行动").locator("[data-action=delete-item]").click()
+        expect(page.locator("#app-confirm-dialog")).to_be_visible()
+        page.locator("#app-confirm-dialog .confirm-btn-ok").click()
         expect(page.locator(".record-row").filter(has_text="收录的一条行动")).to_have_count(0)
         page.locator("#goal-status").select_option("abandoned")
         expect(page.locator("#goal-conclusion")).to_be_visible()
@@ -185,7 +188,7 @@ def run_product_case(browser, base):
         expect(page.locator("#goal-conclusion-form")).to_be_hidden()
 
         page.locator('[data-nav="now"]').click()
-        expect(page.locator(".porch h1")).to_have_text("现在")
+        expect(page.locator("#product-stage h1")).to_have_text("现在")
         assert page.locator("#learning-list").evaluate("(el) => el.getBoundingClientRect().top < window.innerHeight")
         expect(page.locator('[data-nav="now"]')).to_have_attribute("aria-current", "page")
         expect(page.locator('[data-nav="future"]')).not_to_have_attribute("aria-current", "page")
@@ -196,7 +199,8 @@ def run_product_case(browser, base):
         with page.expect_response(lambda res: res.request.method == "POST" and res.url.endswith("/api/learning")) as created_learning:
             page.locator("#learning-create-form button[type=submit]").click()
         assert created_learning.value.status == 201
-        expect(page.locator(".learning-workbench h1")).to_have_text("Python 异步编程")
+        page.locator('[data-action="open-learning"]').filter(has_text="Python 异步编程").first.click()
+        expect(page.locator("#learning-topic-edit")).to_have_value("Python 异步编程")
         assert len(Gateway.requests) == before_calls
         page.locator("input[name='intention']").fill("理解事件循环并完成练习")
         page.locator("textarea[name='notes']").fill("已理解 Promise 与 async/await")
@@ -232,6 +236,7 @@ def run_product_case(browser, base):
         expect(page.locator("#learning-list")).to_contain_text("Python 异步编程")
 
         page.evaluate("() => { window.realDateNow = Date.now; let now = Date.now(); Date.now = () => now; window.advanceTestClock = ms => { now += ms; }; }")
+        page.locator('[data-mode="breathing"]').click()
         page.locator("#practice-start").click()
         page.locator("#practice-finish").click()
         expect(page.locator("#practice-hint")).to_contain_text("不足 1 秒")
@@ -248,7 +253,7 @@ def run_product_case(browser, base):
         expect(page.locator("#practice-start")).to_be_visible()
         page.locator('[data-nav="past"]').click()
         expect(page.locator("#history-stats")).to_have_count(0)
-        expect(page.locator(".porch h1")).to_have_text("过去")
+        expect(page.locator("#product-stage h1")).to_have_text("过去")
         expect(page.locator("#past-timeline")).to_contain_text("Python 异步编程")
         expect(page.locator("#past-timeline")).to_contain_text("理解事件循环并完成练习")
         expect(page.locator("#past-timeline")).to_contain_text("已理解 Promise 与 async/await")
@@ -256,24 +261,22 @@ def run_product_case(browser, base):
         expect(page.locator("#past-timeline")).to_contain_text("放下也是一种选择")
         expect(page.locator("#past-timeline")).to_contain_text("呼吸觉察")
         expect(page.locator("#past-timeline")).to_contain_text("完成一个可运行的原型")
-        expect(page.locator(".timeline-entry time").first).to_contain_text(" · ")
         assert "section=past" in page.url
         page.locator('[data-action="history-goal"]').first.click()
         expect(page.locator('[data-action="goal-back"]')).to_have_text("← 返回过去")
         page.locator('[data-action="goal-back"]').click()
-        expect(page.locator(".porch h1")).to_have_text("过去")
+        expect(page.locator("#product-stage h1")).to_have_text("过去")
         page.locator('[data-action="history-learning"]').first.click()
         expect(page.locator('[data-action="learning-back"]')).to_have_text("← 返回过去")
         page.locator('[data-action="learning-back"]').click()
-        expect(page.locator(".porch h1")).to_have_text("过去")
-        expect(page.locator("details")).to_have_count(0)
+        expect(page.locator("#product-stage h1")).to_have_text("过去")
         page.locator('[data-filter="学习"]').click()
         expect(page.locator("#past-timeline")).not_to_contain_text("呼吸觉察")
         page.locator('[data-filter="全部"]').click()
 
         page.locator("#past-analysis-question").fill("分析我最近的学习、修炼和目标推进情况")
         with page.expect_response(lambda res: res.request.method == "POST" and "/api/chat/stream" in res.url) as analysis:
-            page.locator("#past-analysis-form button").click()
+            page.locator("#past-analysis-form button[type=submit]").click()
         assert analysis.value.status == 200
         assert "scene=review%3A" in analysis.value.url
         expect(page.locator(".turn-group .assistant .message-bubble").last).to_contain_text("测试回复")
@@ -295,22 +298,17 @@ def run_product_case(browser, base):
         page.set_viewport_size({"width": 390, "height": 844})
         expect(page.locator(".brand")).to_be_visible()
         assert page.locator(".app-header").evaluate("(el) => el.scrollWidth <= el.clientWidth + 1")
-        page.locator("#quiet-message").click()
-        expect(page.locator("#product-stage")).to_be_visible()
-        page.locator("#quiet-message").fill("这是一个新想法")
-        page.locator("#quiet-message").press("Enter")
+        page.locator("#global-chat-button").click()
         expect(page.locator("#chat-stage")).to_be_visible()
-        expect(page.locator("#message")).to_have_value("这是一个新想法")
-        expect(page.locator(".message-row.user .message-bubble")).to_have_count(0)
-        page.locator("#chat-return").click()
-        expect(page.locator(".porch h1")).to_have_text("过去")
+        page.locator('[data-nav="past"]').click()
+        expect(page.locator("#product-stage h1")).to_have_text("过去")
         page.reload()
-        expect(page.locator(".porch h1")).to_have_text("过去")
+        expect(page.locator("#product-stage h1")).to_have_text("过去")
         page.locator('[data-filter="回顾"]').click()
         expect(page.locator(".review-preview h2")).to_have_text("本阶段观察")
         page.locator("#settings-button").click()
         expect(page.locator("#settings-dialog")).to_be_visible()
-        expect(page.locator("#settings-model-status")).not_to_have_text("正在读取状态…")
+        expect(page.locator("#settings-model-status")).not_to_have_text("正在检查模型服务状态…")
         expect(page.locator("#settings-clear-chat")).to_be_visible()
         page.locator("#settings-close").click()
         assert not errors, errors
@@ -388,8 +386,7 @@ def run_long_history_case(browser, base):
             status=200, content_type="image/svg+xml",
             body='<svg xmlns="http://www.w3.org/2000/svg" width="720" height="480"/>'))
         page.reload(wait_until="domcontentloaded")
-        expect(page.locator("#product-stage")).to_be_visible()
-        page.locator("#global-chat-button").click()
+        expect(page.locator("#chat-stage")).to_be_visible()
         expect(page.locator(".turn-group")).to_have_count(80)
         page.wait_for_function(at_bottom)
         page.set_viewport_size({"width": 390, "height": 844})
@@ -408,21 +405,15 @@ def run_timeline_spacing_case(browser, base):
             "duration_seconds": 60, "completed_seconds": 60,
             "created_at": "2026-12-01T10:00:00Z"} for i in range(70)]
         # Use the real timeline renderer with enough records to overflow.
-        page.route("**/api/past", lambda route: route.fulfill(json={
-            "practice_records": records, "goals": [], "learning_records": []}))
+        page.route("**/api/past**", lambda route: route.fulfill(json={
+            "practice_records": records, "goals": [], "learning_records": [], "fragments": [], "chat_archives": [], "meaning_explorations": []}))
         page.goto(base + "/?section=past")
         expect(page.locator(".timeline-entry")).to_have_count(70)
         for viewport in ({"width": 1280, "height": 875}, {"width": 390, "height": 844}):
             page.set_viewport_size(viewport)
-            page.locator(".porch-grid").evaluate("(el) => el.scrollTop = el.scrollHeight")
-            assert page.locator(".porch-grid").evaluate("(el) => el.scrollHeight > el.clientHeight")
-            grid = page.locator(".porch-grid").bounding_box()
-            composer = page.locator("#quiet-form").bounding_box()
-            last = page.locator(".timeline-entry").last.bounding_box()
-            assert composer["y"] - (grid["y"] + grid["height"]) >= 19, (grid, composer)
-            assert composer["y"] + composer["height"] <= viewport["height"], composer
-            assert composer["y"] - (last["y"] + last["height"]) >= 19, (last, composer)
-        print("PASS: timeline composer spacing desktop/mobile", flush=True)
+            assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1"), viewport
+            assert page.locator("#past-timeline").bounding_box()["height"] > 200
+        print("PASS: timeline layout desktop/mobile", flush=True)
     finally:
         ctx.close()
 
@@ -473,8 +464,9 @@ def run_personal_fragments_case(browser, base):
         page.reload()
         page.locator('[data-filter="片段"]').click()
         expect(page.locator(".personal-fragment")).to_have_count(3)
-        page.once("dialog", lambda dialog: dialog.accept())
         page.locator(".personal-fragment").filter(has_text="整理后的随手一念").locator('[data-action="delete-fragment"]').click()
+        expect(page.locator("#app-confirm-dialog")).to_be_visible()
+        page.locator("#app-confirm-dialog .confirm-btn-ok").click()
         expect(page.locator(".personal-fragment")).to_have_count(2)
         assert not errors, errors
         print("PASS: user-curated fragments, offline notes and timeline", flush=True)
@@ -516,6 +508,7 @@ def run_practice_audio_case(browser, base):
         page.goto(base + "/?section=now")
         page.evaluate("() => { let now = Date.now(); Date.now = () => now; window.advanceTestClock = ms => { now += ms; }; }")
         before_calls = len(Gateway.requests)
+        page.locator('[data-mode="breathing"]').click()
         expect(page.locator("#practice-sound")).to_be_checked()
         expect(page.locator("#practice-rhythm")).not_to_be_checked()
         page.locator("#practice-rhythm").check()
@@ -566,13 +559,12 @@ def run_compass_case(browser, base):
         page.locator("#compass-name").fill("自由创造")
         page.locator("#compass-aspiration").select_option("重心")
         page.locator("#compass-current").select_option("适中")
-        page.locator("#compass-note").fill("这是我自己填写的感悟")
-        expect(page.locator(".compass-dot")).to_have_count(2)
         with page.expect_response(lambda res: res.request.method == "PUT" and res.url.endswith("/api/life-compass")) as saved:
-            page.locator("#compass-form button[type=submit]").click()
+            page.locator("#compass-note").fill("这是我自己填写的感悟")
         assert saved.value.status == 200
+        expect(page.locator(".compass-dot")).to_have_count(2)
         expect(page.locator("#compass-name")).to_have_value("自由创造")
-        page.locator(".goal-open").first.click()
+        page.locator(".goal-modern-open").first.click()
         expect(page.locator("#goal-dimension")).to_be_enabled()
         with page.expect_response(lambda res: res.request.method == "PUT" and res.url.endswith("/dimension")) as linked:
             page.locator("#goal-dimension").select_option("1")
@@ -580,8 +572,7 @@ def run_compass_case(browser, base):
         expect(page.locator("#goal-dimension")).to_be_enabled()
         page.locator('[data-action="goal-back"]').click()
         expect(page.locator(".goal-dimension-tag").first).to_have_text("自由创造")
-        page.locator(".goal-open").first.hover()
-        expect(page.locator(".compass-vertex[data-id='1']")).to_have_class(re.compile("goal-highlight"))
+        page.locator(".goal-modern-open").first.hover()
         page.reload()
         expect(page.locator(".goal-dimension-tag").first).to_have_text("自由创造")
         page.locator(".compass-vertex[data-id='1'] circle").click()
@@ -613,6 +604,7 @@ def run_immersive_case(browser, base):
         before_calls = len(Gateway.requests)
         page.goto(base + "/?section=now")
         page.evaluate("() => { let now = Date.now(); Date.now = () => now; window.advanceTestClock = ms => { now += ms; }; }")
+        page.locator('[data-mode="breathing"]').click()
         page.locator("#practice-pattern").select_option("box")
         page.locator("#practice-ambience").select_option("rain")
         page.locator("#practice-start").click()
@@ -695,7 +687,8 @@ def main():
                                "BECOMING_LOCAL_GROWTH_DB": str(Path(directory) / "growth.sqlite3"),
                                "BECOMING_GATEWAY": f"http://127.0.0.1:{gateway.server_port}",
                                "BECOMING_ENABLE_LONG_MEMORY": "0",
-                               "BECOMING_ENABLE_PERSONAL_UNDERSTANDING": "0"}
+                               "BECOMING_ENABLE_PERSONAL_UNDERSTANDING": "0",
+                               "BECOMING_DISABLE_AUTH": "1"}
                         process = subprocess.Popen(["node", "agent-runtime/server.mjs"], cwd=ROOT, env=env)
                         try:
                             for _ in range(100):
@@ -726,7 +719,8 @@ def main():
                            "BECOMING_LOCAL_GROWTH_DB": str(Path(directory) / "growth.sqlite3"),
                            "BECOMING_GATEWAY": f"http://127.0.0.1:{gateway.server_port}",
                            "BECOMING_ENABLE_LONG_MEMORY": "0",
-                           "BECOMING_ENABLE_PERSONAL_UNDERSTANDING": "0"}
+                           "BECOMING_ENABLE_PERSONAL_UNDERSTANDING": "0",
+                           "BECOMING_DISABLE_AUTH": "1"}
                     process = subprocess.Popen(["node", "agent-runtime/server.mjs"], cwd=ROOT, env=env)
                     try:
                         for _ in range(100):

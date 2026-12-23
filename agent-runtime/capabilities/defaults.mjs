@@ -1,6 +1,7 @@
-export function registerDefaultCapabilities({registry,growth,gateway,assetStore,enableImage=true}){
+export function registerDefaultCapabilities({registry,growth,scheduler,gateway,assetStore,enableImage=true}){
   if(!registry)throw Error('Capability registry is required');
   if(growth)growth.registerCapabilities(registry);
+  if(scheduler)scheduler.registerCapabilities(registry);
   registry.register({
     name:'chart_create',
     description:'Create a visual chart from structured data. Use for comparing values or showing trends; supports bar, line and pie charts.',

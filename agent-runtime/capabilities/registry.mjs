@@ -114,22 +114,40 @@ export class CapabilityRegistry{
   }
 }
 
-export async function runCapabilityLoop(model,messages,registry,{signal,onToken,conversationId='default',maxRounds=6,maxCalls=8}={}){
+export async function runCapabilityLoop(model,messages,registry,{signal,onToken,onReasoning,onStatus,modelName=null,reasoningEffort=null,conversationId='default',maxRounds=10,maxCalls=16}={}){
   if(!model||typeof model.completeStructured!=='function'&&typeof model.streamStructured!=='function')throw Error('Model does not support structured tool calling');
   const context=messages.map(message=>({...message}));
   const active=new Set(registry.initialNames());
   const events=[],blocks=[];
-  let totalCalls=0,accumulatedText='';
+  let totalCalls=0,accumulatedText='',accumulatedReasoning='';
   for(let round=0;round<maxRounds;round++){
+    onStatus?.({phase:'thinking',round:round+1});
     const specs=registry.toolSpecs([...active]);
-    let roundText='';
+    let roundText='',roundReasoningText='';
     const roundToken=chunk=>{
       if(!roundText&&accumulatedText){accumulatedText+='\n\n';onToken?.('\n\n');}
       roundText+=chunk;onToken?.(chunk);
     };
+    const roundReasoning=chunk=>{
+      if(!chunk)return;
+      if(!roundReasoningText&&accumulatedReasoning){
+        const sep=accumulatedReasoning.endsWith('\n\n')?'':(accumulatedReasoning.endsWith('\n')?'\n':'\n\n');
+        if(sep){accumulatedReasoning+=sep;onReasoning?.(sep);}
+      }else if(accumulatedReasoning.endsWith('**')&&chunk.startsWith('**')){
+        accumulatedReasoning+='\n\n';onReasoning?.('\n\n');
+      }
+      const normalized=chunk.replace(/\*\*\*\*/g,'**\n\n**');
+      roundReasoningText+=normalized;
+      accumulatedReasoning+=normalized;
+      onReasoning?.(normalized);
+    };
+    const callOptions={tools:specs,tool_choice:'auto',signal,...(modelName?{model:modelName}:{}),...(reasoningEffort?{reasoningEffort}:{})};
     const response=typeof model.streamStructured==='function'
-      ?await model.streamStructured(context,{tools:specs,tool_choice:'auto',signal,onToken:roundToken})
-      :await model.completeStructured(context,{tools:specs,tool_choice:'auto',signal});
+      ?await model.streamStructured(context,{...callOptions,onToken:roundToken,onReasoning:roundReasoning})
+      :await model.completeStructured(context,callOptions);
+    if(response.reasoning&&!response.streamed){
+      roundReasoning(response.reasoning);
+    }
     if(response.text){
       if(!response.streamed){if(accumulatedText){accumulatedText+='\n\n';onToken?.('\n\n');}onToken?.(response.text);}
       accumulatedText+=response.text;
@@ -140,13 +158,14 @@ export async function runCapabilityLoop(model,messages,registry,{signal,onToken,
       if(!answer)throw Error('Model returned neither text nor tool calls');
       const leading=accumulatedText.length-accumulatedText.trimStart().length;
       const placed=blocks.map(block=>Number.isInteger(block.text_offset)?{...block,text_offset:Math.max(0,Math.min(answer.length,block.text_offset-leading))}:block);
-      return {answer,events,blocks:placed,tool_calls:totalCalls,rounds:round+1};
+      return {answer,reasoning:accumulatedReasoning.trim()||null,events,blocks:placed,tool_calls:totalCalls,rounds:round+1};
     }
     context.push({role:'assistant',content:response.text||null,tool_calls:calls});
     for(const call of calls){
       totalCalls++;
       if(totalCalls>maxCalls)throw Error('Capability tool-call limit reached');
       const name=call.function.name;
+      onStatus?.({phase:'executing',tool:name,round:round+1});
       let execution;
       if(!active.has(name))execution={ok:false,error:'capability_not_activated'};
       else try{execution=await registry.execute(name,call.function.arguments,{signal,conversationId,round,callId:call.id});}

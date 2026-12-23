@@ -1,28 +1,49 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {SYSTEM_PROMPT} from '../prompt.mjs';
+import {SYSTEM_PROMPT,STRUCTURED_TASK_PROMPT,CHAT_STYLES,DEFAULT_CHAT_STYLE,resolveChatStyle} from '../prompt.mjs';
+import {Store} from '../store.mjs';
+import {Agent} from '../agent.mjs';
 
-test('system prompt preserves explicit task gates and ongoing artifact revision behavior',()=>{
-  assert.match(SYSTEM_PROMPT,/【阶段性成果与持续修订】/);
-  assert.match(SYSTEM_PROMPT,/不提前把最终成果包装成已完成/);
-  assert.match(SYSTEM_PROMPT,/主动修订受影响部分/);
-  assert.match(SYSTEM_PROMPT,/没有了.*立即完成已承诺的交付/s);
-  assert.match(SYSTEM_PROMPT,/不要每收到一条新消息就自动重写全文/);
-  assert.match(SYSTEM_PROMPT,/优先瞄准区间中部/);
-  assert.match(SYSTEM_PROMPT,/中文写作要求.*非空白字符/);
-  assert.match(SYSTEM_PROMPT,/不得用重复、空话或虚构内容凑字/);
-  assert.match(SYSTEM_PROMPT,/区分“补充信息是否结束”与“批准执行某项操作”/);
-  assert.match(SYSTEM_PROMPT,/确认问题应单独提出/);
-  assert.match(SYSTEM_PROMPT,/只询问真正未解决的事项/);
-  assert.match(SYSTEM_PROMPT,/没有了.*应视为该补充环节已完成/);
-  assert.match(SYSTEM_PROMPT,/不要为了形式上的确认而重复提问/);
-  assert.match(SYSTEM_PROMPT,/“没有了”不等于批准执行/);
-  assert.match(SYSTEM_PROMPT,/只有全部约定的实质性问题与必要追问完成后，才发起最终补充确认/);
-  assert.match(SYSTEM_PROMPT,/若用户给出新的实质信息，补充阶段仍未结束/);
-  assert.match(SYSTEM_PROMPT,/不把回答其他问题、表达不确定或仅仅提供补充信息当作最终确认/);
-  assert.match(SYSTEM_PROMPT,/不可从其他主题的回答推断未问主题已经完成/);
-  assert.match(SYSTEM_PROMPT,/不得与新的实质性问题合并/);
-  assert.match(SYSTEM_PROMPT,/维护主问题进度/);
-  assert.match(SYSTEM_PROMPT,/视为有效回答/);
-  assert.match(SYSTEM_PROMPT,/不要因为用户没有按预设句式回答/);
+test('core system prompt is concise, natural, anti-parroting, and preserves safety boundaries',()=>{
+  assert.ok(SYSTEM_PROMPT.length<1400,'core system prompt should stay lean instead of a bureaucratic wall');
+  assert.match(SYSTEM_PROMPT,/绝不机械复读/);
+  assert.match(SYSTEM_PROMPT,/节奏有呼吸感/);
+  assert.match(SYSTEM_PROMPT,/顺应当下氛围/);
+  assert.match(SYSTEM_PROMPT,/诚实透明/);
+  assert.match(SYSTEM_PROMPT,/安全优先/);
+  assert.match(SYSTEM_PROMPT,/资料边界/);
+});
+
+test('structured task prompt preserves stage gates, supplement vs approval distinction, and revision rules',()=>{
+  assert.match(STRUCTURED_TASK_PROMPT,/持续任务与阶段交付/);
+  assert.match(STRUCTURED_TASK_PROMPT,/不提前说成已完成|不要把尚未完成的阶段提前说成已完成/);
+  assert.match(STRUCTURED_TASK_PROMPT,/有效回答/);
+  assert.match(STRUCTURED_TASK_PROMPT,/区分「补充信息是否结束」与「批准执行不可逆外部操作」/);
+  assert.match(STRUCTURED_TASK_PROMPT,/没有了/);
+  assert.match(STRUCTURED_TASK_PROMPT,/自然修订受影响部分/);
+});
+
+test('chat styles resolve cleanly and agent assembles lean casual vs structured system prompts',async()=>{
+  assert.equal(DEFAULT_CHAT_STYLE,'warm');
+  assert.equal(resolveChatStyle('playful'),'playful');
+  assert.equal(resolveChatStyle('unknown'),'warm');
+  assert.deepEqual(Object.keys(CHAT_STYLES).sort(),['calm','direct','playful','warm']);
+
+  const store=new Store(':memory:');
+  const calls=[];
+  const agent=new Agent(store,{complete:async messages=>{calls.push(messages);return '好的，聊聊这个。';}});
+  try{
+    await agent.reply('发了新模型好开心','default',{style:'playful'});
+    const casualSystem=calls.at(-1)[0].content;
+    assert.ok(casualSystem.includes(CHAT_STYLES.playful.instruction));
+    assert.ok(!casualSystem.includes(STRUCTURED_TASK_PROMPT),'casual chat should not carry structured delivery rules');
+
+    await assert.rejects(agent.reply('hi','default',{style:'invalid_style'}),/Invalid chat style/);
+
+    const exp=store.createMeaningExploration();
+    await agent.reply('开始人生意义探索',exp.id,{style:'calm'});
+    const structuredSystem=calls.at(-1)[0].content;
+    assert.ok(structuredSystem.includes(STRUCTURED_TASK_PROMPT),'structured exploration should load delivery rules');
+    assert.ok(structuredSystem.includes(CHAT_STYLES.calm.instruction));
+  }finally{store.close();}
 });

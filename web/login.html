@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#F7F9FC">
+  <title>登录 · 成为更好的自己</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231677FF'/%3E%3Cg fill='none' stroke='%23FFFFFF' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round' transform='translate(4 4)'%3E%3Cpath d='M12 21v-8'/%3E%3Cpath d='M12 13C6 13 4 9 4 5c4 0 8 2 8 8Z'/%3E%3Cpath d='M12 15c0-5 3-8 8-9 0 5-2 9-8 9Z'/%3E%3C/g%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css?v=20261223-1">
+</head>
+<body class="auth-body">
+  <div class="auth-shell">
+    <div class="auth-topbar">
+      <div class="auth-brand">
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21v-8"/><path d="M12 13C6 13 4 9 4 5c4 0 8 2 8 8Z"/><path d="M12 15c0-5 3-8 8-9 0 5-2 9-8 9Z"/></svg></span>
+        <span class="brand-copy"><strong>成为更好的自己</strong><span class="brand-subtitle">个人成长空间</span></span>
+      </div>
+      <button class="header-icon-button" id="auth-theme-toggle" type="button" aria-label="切换深色模式" title="切换外观">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 15.5A8.5 8.5 0 0 1 8.5 3.5 8.5 8.5 0 1 0 20.5 15.5Z"/></svg>
+      </button>
+    </div>
+
+    <main class="auth-main">
+      <section class="auth-card" aria-label="账号登录与注册">
+        <div class="auth-card-head">
+          <h1>欢迎回来</h1>
+          <p id="auth-subtitle">登录你的专属个人成长空间，所有对话与记录按账号独立保存。</p>
+        </div>
+
+        <div class="auth-tabs" id="auth-tabs" role="tablist" aria-label="登录或注册">
+          <button class="auth-tab is-active" id="tab-login" type="button" role="tab" aria-selected="true" aria-controls="login-form">登录</button>
+          <button class="auth-tab" id="tab-register" type="button" role="tab" aria-selected="false" aria-controls="register-form">注册</button>
+        </div>
+
+        <div class="auth-alert" id="auth-error" role="alert" hidden></div>
+
+        <form class="auth-form" id="login-form" novalidate>
+          <label class="auth-field">
+            <span>手机号或邮箱</span>
+            <input id="login-identifier" type="text" autocomplete="username" placeholder="请输入手机号或邮箱" required>
+          </label>
+          <label class="auth-field">
+            <span>密码</span>
+            <div class="auth-password-wrap">
+              <input id="login-password" type="password" autocomplete="current-password" placeholder="请输入密码" required>
+              <button class="auth-eye-btn" type="button" data-toggle-pw="login-password" aria-label="显示密码" aria-pressed="false" title="显示或隐藏密码">
+                <svg class="icon-eye-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg class="icon-eye-closed" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 10.6a2.5 2.5 0 0 0 2.8 2.8"/><path d="M9.9 5.2A9.8 9.8 0 0 1 12 5c6 0 9.5 7 9.5 7a16.8 16.8 0 0 1-3.3 4.3"/><path d="M6.3 6.8C4 8.5 2.5 12 2.5 12s3.5 7 9.5 7a9.7 9.7 0 0 0 4-.8"/></svg>
+              </button>
+            </div>
+          </label>
+          <button class="auth-submit" id="login-submit" type="submit">登录</button>
+        </form>
+
+        <form class="auth-form" id="register-form" hidden novalidate>
+          <label class="auth-field" id="reg-identifier-field">
+            <span>手机号或邮箱</span>
+            <input id="register-identifier" type="text" autocomplete="username" placeholder="请输入手机号或邮箱（自动识别）" required>
+            <small class="auth-field-hint" id="register-id-hint">支持中国大陆手机号或常用邮箱</small>
+          </label>
+          <label class="auth-field">
+            <span>昵称（可选）</span>
+            <input id="register-name" type="text" maxlength="40" autocomplete="nickname" placeholder="怎么称呼你？">
+          </label>
+          <label class="auth-field">
+            <span>设置密码</span>
+            <div class="auth-password-wrap">
+              <input id="register-password" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="至少 8 位字符" required aria-describedby="register-pw-hint">
+              <button class="auth-eye-btn" type="button" data-toggle-pw="register-password" aria-label="显示密码" aria-pressed="false" title="显示或隐藏密码">
+                <svg class="icon-eye-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg class="icon-eye-closed" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 10.6a2.5 2.5 0 0 0 2.8 2.8"/><path d="M9.9 5.2A9.8 9.8 0 0 1 12 5c6 0 9.5 7 9.5 7a16.8 16.8 0 0 1-3.3 4.3"/><path d="M6.3 6.8C4 8.5 2.5 12 2.5 12s3.5 7 9.5 7a9.7 9.7 0 0 0 4-.8"/></svg>
+              </button>
+            </div>
+            <small class="auth-field-hint" id="register-pw-hint">至少 8 位字符</small>
+          </label>
+          <label class="auth-field">
+            <span>确认密码</span>
+            <div class="auth-password-wrap">
+              <input id="register-confirm" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="再次输入密码" required aria-describedby="register-confirm-hint">
+              <button class="auth-eye-btn" type="button" data-toggle-pw="register-confirm" aria-label="显示密码" aria-pressed="false" title="显示或隐藏密码">
+                <svg class="icon-eye-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg class="icon-eye-closed" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 10.6a2.5 2.5 0 0 0 2.8 2.8"/><path d="M9.9 5.2A9.8 9.8 0 0 1 12 5c6 0 9.5 7 9.5 7a16.8 16.8 0 0 1-3.3 4.3"/><path d="M6.3 6.8C4 8.5 2.5 12 2.5 12s3.5 7 9.5 7a9.7 9.7 0 0 0 4-.8"/></svg>
+              </button>
+            </div>
+            <small class="auth-field-hint" id="register-confirm-hint" hidden></small>
+          </label>
+          <label class="auth-field" id="register-invite-wrap" hidden>
+            <span>邀请码</span>
+            <input id="register-invite" type="text" autocomplete="off" placeholder="请输入邀请码">
+          </label>
+          <button class="auth-submit" id="register-submit" type="submit">注册并进入</button>
+        </form>
+      </section>
+    </main>
+  </div>
+  <script type="module" src="/login.js?v=20261223-1"></script>
+</body>
+</html>
