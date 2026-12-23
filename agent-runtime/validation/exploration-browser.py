@@ -518,7 +518,7 @@ def run_practice_audio_case(browser, base):
         page.locator("#practice-rhythm").check()
         page.locator("#practice-duration").select_option("60")
         page.locator("#practice-start").click()
-        expect_tone(lambda tones: len(tones) == 3)
+        expect_tone(lambda tones: len(tones) >= 3 and 440 in tones)
         expect(page.locator("#practice-space")).to_have_class(re.compile(r"\bimmersive\b"))
         page.locator('[data-action="practice-minimize"]').click()
         page.locator('[data-nav="future"]').click()

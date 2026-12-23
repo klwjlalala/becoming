@@ -2382,10 +2382,14 @@ function syncImmersion() {
   if (panel) {
     if (active) {
       panel.classList.add('immersive');
-      panel.dataset.immersiveState = 'entering';
-      requestAnimationFrame(() => {
-        if (panel.isConnected && state.practice?.immersive) panel.dataset.immersiveState = 'open';
-      });
+      if (prefersReducedMotion()) {
+        panel.dataset.immersiveState = 'open';
+      } else if (panel.dataset.immersiveState !== 'open') {
+        panel.dataset.immersiveState = 'entering';
+        requestAnimationFrame(() => {
+          if (panel.isConnected && state.practice?.immersive) panel.dataset.immersiveState = 'open';
+        });
+      }
       panel.setAttribute('aria-label', '沉浸专注与练习空间');
       panel.setAttribute('role', 'dialog');
       panel.setAttribute('aria-modal', 'true');
