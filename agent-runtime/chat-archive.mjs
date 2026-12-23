@@ -351,10 +351,9 @@ export class ChatArchiveStore {
         const pinMark = card.pinned ? '★' : '';
         return `- [id=${card.id}] ${pinMark}「${card.title}」（${cat}，v${card.version}）：${card.summary}`;
       });
-      const overflow = total > cards.length ? `（当前展示最近 ${cards.length} 张，共 ${total} 张；如涉及更早主题可先调 list_archive_cards 查询）` : '';
+      const overflow = total > cards.length ? `（展示最近 ${cards.length}/${total} 张，更早可先用 discover_capabilities 查 list_archive_cards）` : '';
       sections.push(
-        `【当前会话已归档的成果卡片（共 ${total} 张）】${overflow}\n` +
-        '提出归档建议前必须先对照以下已有卡片：凡属已有卡片的补充、细化、附加细节、修正或子想法，必须以 mode="update" 合并更新对应卡片（先用 get_archive_card 读取原文，保留既有要点并有机融入新内容），避免拆成多张零散卡片；只有与现有所有卡片主题都明显独立的新议题才使用 mode="create"（不要在回复正文里机械复述此列表）：\n' +
+        `【已有归档卡片（${total} 张）】${overflow}（延伸/修订已有主题请用 mode="update" 并先 get_archive_card；全新独立主题才用 mode="create"）：\n` +
         lines.join('\n')
       );
     }
@@ -365,8 +364,7 @@ export class ChatArchiveStore {
         return `- 「${block.title}」（${cat}，${modeHint}）：${block.summary || ''}`;
       });
       sections.push(
-        '【最近待用户确认的归档建议（尚未保存）】\n' +
-        '若本轮继续深化、补充或修改了上述尚未保存的主题，请直接整合为 1 个完整的新建议（包含前序与本轮全部要点），不要只为新增的小细节单独拆分零碎卡片：\n' +
+        '【最近待用户确认的归档建议（尚未保存，不可作为 mode="update" 的 target_id；如本轮继续深化请用 mode="create" 且不填 target_id 整合为 1 条完整建议）】\n' +
         lines.join('\n')
       );
     }
@@ -386,9 +384,9 @@ export class ChatArchiveStore {
         throw Error('target_id is required when mode is update');
       }
       target = this.get(args.target_id.trim(), conversationId);
-      if (!target) throw Error('Target archive card not found in this conversation');
+      if (!target) throw Error('Target archive card not found in this conversation. Unsaved pending suggestions are not saved cards yet; use mode="create" and omit target_id instead.');
     } else if (args.mode === 'create') {
-      if (args.target_id !== undefined) {
+      if (args.target_id !== undefined && args.target_id !== null && String(args.target_id).trim() !== '') {
         throw Error('target_id must not be provided when mode is create');
       }
     } else {
@@ -439,20 +437,20 @@ export class ChatArchiveStore {
 
     registry.register({
       name: 'propose_archive_card',
-      description: 'Propose one compact archive preview chip for a reusable outcome (idea, product direction, plan, insight, conclusion, or note) OR an update merging new additions/revisions into an existing archived card. Prefer mode="update" whenever the new thought extends, refines, adds details to, or modifies an existing card; use mode="create" for a genuinely distinct new idea or topic. When updating, read the target card via get_archive_card first and provide the complete merged Markdown content. Does NOT save directly — the user clicks the chip to preview and confirm.',
+      description: 'Propose 1 archive preview chip (user confirms before saving). REQUIRED: mode ("create" or "update"). Use mode="update" ONLY for an already-saved card ID from 【已有归档卡片】 (read via get_archive_card first); use mode="create" (omit target_id) for a new topic or when revising an unsaved pending suggestion.',
       category: 'archive',
       keywords: ['归档', '卡片', '成果', '总结', '想法', '留存', '更新卡片', '合并', 'archive', 'card', 'outcome', 'summary'],
       alwaysAvailable: true,
       parameters: {
         type: 'object',
         properties: {
-          mode: {type: 'string', enum: ['create', 'update'], description: 'Use "update" whenever extending, refining, or revising an existing archived card; use "create" for a genuinely independent new topic or distinct concept.'},
-          target_id: {type: 'string', minLength: 1, maxLength: 80, description: 'Required when mode="update": the exact ID of the existing card to merge into.'},
+          mode: {type: 'string', enum: ['create', 'update']},
+          target_id: {type: 'string', nullable: true, minLength: 0, maxLength: 80},
           title: {type: 'string', minLength: 1, maxLength: 80},
           summary: {type: 'string', minLength: 1, maxLength: 240},
-          content: {type: 'string', minLength: 1, maxLength: 6000, description: 'Complete standalone Markdown content (when mode="update", must merge existing valid points with the new additions/revisions).'},
+          content: {type: 'string', minLength: 1, maxLength: 6000},
           category: {type: 'string', enum: CATEGORY_KEYS},
-          change_note: {type: 'string', maxLength: 160, description: 'Concise explanation of what was added/changed or why this outcome is worth keeping.'}
+          change_note: {type: 'string', maxLength: 160}
         },
         required: ['mode', 'title', 'summary', 'content', 'category'],
         additionalProperties: false
@@ -462,8 +460,9 @@ export class ChatArchiveStore {
 
     registry.register({
       name: 'get_archive_card',
-      description: 'Read the full Markdown content of an existing archived outcome card in the current conversation before proposing an update or referencing its details.',
+      description: 'Read full Markdown of an existing archived card before updating or referencing it.',
       category: 'archive',
+      parallelSafe: true,
       keywords: ['查看卡片', '归档详情', '读取成果', 'archive', 'card', 'read'],
       alwaysAvailable: true,
       parameters: {
@@ -483,8 +482,9 @@ export class ChatArchiveStore {
 
     registry.register({
       name: 'list_archive_cards',
-      description: 'List archived outcome cards in the current conversation, optionally filtered by category or search keyword.',
+      description: 'List archived cards in the current conversation, optionally filtered by category or keyword.',
       category: 'archive',
+      parallelSafe: true,
       keywords: ['归档列表', '成果卡片', '左侧卡片', '所有想法', 'list archive', 'cards'],
       alwaysAvailable: false,
       parameters: {
@@ -571,8 +571,10 @@ const ARCHIVE_ADVISOR_SYSTEM = `你是 Becoming 对话成果归档判断器。�
 - 需要归档时：
 {"should_archive":true,"mode":"create或update","target_id":"update时填已有卡片精确id，create时填null","category":"idea|plan|insight|decision|note","title":"精炼有记忆点的标题（建议8-26字，不加前缀）","summary":"一句话核心总结（20-90字）","content":"完整、独立、结构清晰的Markdown正文（提炼核心价值，而非机械粘贴聊天废话）","change_note":"简短说明值得留存的原因或本次补充修改了什么（不超过60字）"}`;
 
+const TRIVIAL_USER_RE = /^(?:好的|好呀|好哒|谢谢|多谢|感谢|明白了|懂了|收到|早安|晚安|午安|你好|嗨|哈喽|哈哈+|嗯+|ok|okay|thanks|thx|hi|hello|bye)[！!。.~～\s]*$/i;
+
 export class ChatArchiveAdvisor {
-  constructor(archiveStore, model, {minReplyChars = 55, timeoutMs = 12000} = {}) {
+  constructor(archiveStore, model, {minReplyChars = 55, timeoutMs = 12000, utilityModel = null} = {}) {
     if (!archiveStore || !archiveStore.store) throw Error('ChatArchiveAdvisor requires archiveStore');
     if (!model || typeof model.complete !== 'function') throw Error('ChatArchiveAdvisor requires model with complete()');
     this.archiveStore = archiveStore;
@@ -580,6 +582,7 @@ export class ChatArchiveAdvisor {
     this.model = model;
     this.minReplyChars = minReplyChars;
     this.timeoutMs = timeoutMs;
+    this.utilityModel = utilityModel;
   }
 
   shouldSkipFast({conversationId = 'default', userText = '', assistantText = ''} = {}) {
@@ -587,6 +590,7 @@ export class ChatArchiveAdvisor {
     const user = String(userText || '').trim();
     if (reply.length < 25) return 'too_short';
     if (CONTROL_REPLY_PREFIX.test(reply)) return 'control_turn';
+    if (TRIVIAL_USER_RE.test(user) && reply.length < 180) return 'trivial_turn';
     if (reply.length < this.minReplyChars) {
       const explicitCue = ADVISOR_EXPLICIT_CUE.test(user);
       const hasCards = this.archiveStore.list(conversationId, {limit: 1}).length > 0;
@@ -662,6 +666,7 @@ export class ChatArchiveAdvisor {
 
       const timeout = AbortSignal.timeout(this.timeoutMs);
       const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+      const resolvedModel = this.utilityModel || modelName || null;
       const raw = await this.model.complete(
         [
           {role: 'system', content: ARCHIVE_ADVISOR_SYSTEM},
@@ -670,7 +675,7 @@ export class ChatArchiveAdvisor {
         {
           signal: combined,
           reasoningEffort: 'low',
-          ...(modelName ? {model: modelName} : {})
+          ...(resolvedModel ? {model: resolvedModel} : {})
         }
       );
 

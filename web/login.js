@@ -3,7 +3,7 @@ import {
   setPresence,
   syncSlidingIndicator,
   shakeX
-} from '/motion.js';
+} from '/motion.js?v=20261223-2';
 
 const $ = (id) => document.getElementById(id);
 
@@ -58,8 +58,10 @@ function setTheme(theme, { persist = true, animate = false } = {}) {
     return;
   }
   if (typeof document.startViewTransition === 'function') {
-    document.startViewTransition(() => applyThemeDom(next, { animateIcon: true }));
-    return;
+    try {
+      document.startViewTransition(() => applyThemeDom(next, { animateIcon: true }));
+      return;
+    } catch {}
   }
   document.documentElement.classList.add('is-theme-switching');
   applyThemeDom(next, { animateIcon: true });

@@ -15,7 +15,7 @@ import {
   toast,
   confirmDialog,
   createOrbController
-} from '/motion.js';
+} from '/motion.js?v=20261223-2';
 
 const $ = id => document.getElementById(id);
 const welcomeNode = $('welcome');
@@ -91,6 +91,7 @@ function syncExplorationChrome(){
 }
 async function enterExplorationSpa(id,{start=false,push=true}={}){
   if(!id)return;
+  if(state.busy){state.controller?.abort();state.busy=false;state.controller=null;}
   if(!explorationId){
     sessionStorage.setItem('becoming-exploration-return',document.documentElement.dataset.space==='chat'?'chat':(localStorage.getItem('becoming-section')||'future'));
   }
@@ -124,6 +125,7 @@ async function enterExplorationSpa(id,{start=false,push=true}={}){
 const goExploration=(id,start=false)=>{void enterExplorationSpa(id,{start,push:true});};
 async function exitExplorationSpa({targetSection=null,push=true,dispatchNav=true}={}){
   if(!explorationId)return;
+  if(state.busy){state.controller?.abort();state.busy=false;state.controller=null;}
   drafts.set(scopeKey(),$('message').value);
   explorationId=null;
   workspaceScene=null;
@@ -160,6 +162,7 @@ async function exitExplorationSpa({targetSection=null,push=true,dispatchNav=true
 const returnFromExploration=(targetSection=null)=>{void exitExplorationSpa({targetSection,push:true,dispatchNav:true});};
 function exitExplorationSilent(){
   if(!explorationId&&!new URLSearchParams(location.search).has('exploration'))return;
+  if(state.busy){state.controller?.abort();state.busy=false;state.controller=null;}
   drafts.set(scopeKey(),$('message').value);
   explorationId=null;
   workspaceScene=null;
@@ -257,7 +260,23 @@ function renderMarkdown(text){
       const language=line.trim().slice(3).trim(),parts=[];i++;
       while(i<lines.length&&!/^\s*```/.test(lines[i]))parts.push(lines[i++]);
       if(i<lines.length)i++;
-      const pre=document.createElement('pre'),code=document.createElement('code');if(language)code.dataset.language=language;code.textContent=parts.join('\n');pre.append(code);root.append(pre);continue;
+      const codeText=parts.join('\n');
+      const wrap=document.createElement('div');wrap.className='code-block-wrap';
+      const bar=document.createElement('div');bar.className='code-block-bar';
+      const langLabel=document.createElement('span');langLabel.className='code-block-lang';langLabel.textContent=language||'code';
+      const copyBtn=document.createElement('button');copyBtn.type='button';copyBtn.className='code-block-copy';copyBtn.textContent='复制';
+      copyBtn.addEventListener('click',async()=>{
+        try{
+          await navigator.clipboard.writeText(codeText);
+          copyBtn.textContent='已复制';copyBtn.classList.add('is-copied');
+          clearTimeout(copyBtn._timer);copyBtn._timer=setTimeout(()=>{copyBtn.textContent='复制';copyBtn.classList.remove('is-copied');},1400);
+        }catch{toast('复制失败',{tone:'error'});}
+      });
+      bar.append(langLabel,copyBtn);
+      const pre=document.createElement('pre'),code=document.createElement('code');
+      if(language)code.dataset.language=language;
+      code.textContent=codeText;
+      pre.append(code);wrap.append(bar,pre);root.append(wrap);continue;
     }
     const heading=line.match(/^\s*(#{1,6})\s+(.+)$/);
     if(heading){const el=document.createElement('h'+heading[1].length);appendInline(el,heading[2]);root.append(el);i++;continue;}
@@ -305,40 +324,59 @@ function svgNode(name,attributes={}){
   for(const [key,value] of Object.entries(attributes))node.setAttribute(key,String(value));
   return node;
 }
+const CHART_PALETTE=['#2563EB','#0EA5E9','#10B981','#F59E0B','#8B5CF6','#EC4899','#14B8A6','#F97316','#6366F1','#84CC16'];
+function formatAxisTick(n){
+  const v=Object.is(n,-0)||Math.abs(n)<1e-9?0:n;
+  if(Math.abs(v)>=1000000)return (v/1000000).toFixed(1).replace(/\.0$/,'')+'M';
+  if(Math.abs(v)>=10000)return (v/1000).toFixed(1).replace(/\.0$/,'')+'k';
+  if(Number.isInteger(v))return String(v);
+  return String(Number(v.toFixed(2)));
+}
 function renderChartBlock(block){
   const labels=Array.isArray(block.labels)?block.labels:[],values=Array.isArray(block.values)?block.values:[];
-  if(!labels.length||labels.length!==values.length||values.some(value=>typeof value!=='number'||!Number.isFinite(value)||value<0))return null;
+  const type=block.chartType||'bar';
+  if(!labels.length||labels.length!==values.length||values.some(value=>typeof value!=='number'||!Number.isFinite(value))||(type==='pie'&&values.some(v=>v<0)))return null;
   const figure=document.createElement('figure');figure.className='agent-chart-card';
   if(block.title){const title=document.createElement('figcaption');title.className='agent-chart-title';title.textContent=block.title;figure.append(title);}
-  const svg=svgNode('svg',{viewBox:'0 0 680 340',role:'img','aria-label':block.title||'数据图表',class:'agent-chart-svg'});
-  const type=block.chartType||'bar',max=Math.max(...values,1),left=54,right=22,top=24,bottom=70,width=680-left-right,height=340-top-bottom;
+  const pieHeight=type==='pie'?Math.max(340,86+labels.length*30):340;
+  const svg=svgNode('svg',{viewBox:`0 0 680 ${pieHeight}`,role:'img','aria-label':block.title||'数据图表',class:'agent-chart-svg'});
+  const minVal=Math.min(0,...values),maxVal=Math.max(0,...values);
+  const span=maxVal===minVal?1:maxVal-minVal;
+  const left=64,right=22,top=24,bottom=70,width=680-left-right,height=340-top-bottom;
   if(type==='pie'){
-    const total=values.reduce((a,b)=>a+b,0)||1,cx=245,cy=165,r=118;let angle=-Math.PI/2;
+    const total=values.reduce((a,b)=>a+b,0)||1,cx=215,cy=Math.min(175,pieHeight/2),r=112;let angle=-Math.PI/2;
     values.forEach((value,index)=>{
+      const color=CHART_PALETTE[index%CHART_PALETTE.length];
       const next=angle+Math.PI*2*value/total,x1=cx+r*Math.cos(angle),y1=cy+r*Math.sin(angle),x2=cx+r*Math.cos(next),y2=cy+r*Math.sin(next),large=next-angle>Math.PI?1:0;
-      const path=svgNode('path',{d:`M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2} Z`,class:'agent-chart-slice',style:`--slice-index:${index}`});
+      const path=svgNode('path',{d:`M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2} Z`,class:'agent-chart-slice',style:`--slice-index:${index};fill:${color}`});
       svg.append(path);angle=next;
     });
     const legend=svgNode('g',{class:'agent-chart-legend'});
     labels.forEach((label,index)=>{
-      const y=70+index*34,swatch=svgNode('rect',{x:430,y:y-12,width:13,height:13,rx:3,class:'agent-chart-swatch',style:`--slice-index:${index}`}),text=svgNode('text',{x:452,y,class:'agent-chart-label'});
-      text.textContent=label+' · '+values[index];legend.append(swatch,text);
+      const color=CHART_PALETTE[index%CHART_PALETTE.length];
+      const y=56+index*30,swatch=svgNode('rect',{x:380,y:y-11,width:13,height:13,rx:3,class:'agent-chart-swatch',style:`--slice-index:${index};fill:${color}`}),text=svgNode('text',{x:402,y,class:'agent-chart-label'});
+      const shortLabel=label.length>16?label.slice(0,15)+'…':label;
+      text.textContent=shortLabel+' · '+formatAxisTick(values[index]);legend.append(swatch,text);
     });svg.append(legend);
   }else{
     for(let tick=0;tick<=4;tick++){
       const y=top+height*(tick/4),line=svgNode('line',{x1:left,y1:y,x2:left+width,y2:y,class:'agent-chart-gridline'}),label=svgNode('text',{x:left-10,y:y+4,'text-anchor':'end',class:'agent-chart-axis-label'});
-      label.textContent=String(Math.round(max*(1-tick/4)));svg.append(line,label);
+      label.textContent=formatAxisTick(maxVal-span*(tick/4));svg.append(line,label);
     }
-    const points=values.map((value,index)=>({x:left+width*((index+.5)/values.length),y:top+height*(1-value/max),value}));
+    const zeroY=top+height*(maxVal/span);
+    const points=values.map((value,index)=>({x:left+width*((index+.5)/values.length),y:top+height*((maxVal-value)/span),value}));
     if(type==='line'){
       const path=svgNode('polyline',{points:points.map(p=>p.x+','+p.y).join(' '),class:'agent-chart-line'});svg.append(path);
       points.forEach(point=>svg.append(svgNode('circle',{cx:point.x,cy:point.y,r:5,class:'agent-chart-point'})));
     }else{
       const slot=width/values.length,barWidth=Math.min(64,slot*.58);
-      points.forEach(point=>svg.append(svgNode('rect',{x:point.x-barWidth/2,y:point.y,width:barWidth,height:top+height-point.y,rx:5,class:'agent-chart-bar'})));
+      points.forEach(point=>{
+        const barTop=Math.min(point.y,zeroY),barH=Math.max(2,Math.abs(zeroY-point.y));
+        svg.append(svgNode('rect',{x:point.x-barWidth/2,y:barTop,width:barWidth,height:barH,rx:5,class:'agent-chart-bar'}));
+      });
     }
     points.forEach((point,index)=>{
-      const valueLabel=svgNode('text',{x:point.x,y:point.y-9,'text-anchor':'middle',class:'agent-chart-value'});valueLabel.textContent=String(point.value);
+      const valueLabel=svgNode('text',{x:point.x,y:(point.value<0?point.y+15:point.y-9),'text-anchor':'middle',class:'agent-chart-value'});valueLabel.textContent=formatAxisTick(point.value);
       const label=svgNode('text',{x:point.x,y:top+height+25,'text-anchor':'middle',class:'agent-chart-axis-label'});label.textContent=labels[index].length>10?labels[index].slice(0,9)+'…':labels[index];
       svg.append(valueLabel,label);
     });
@@ -489,7 +527,7 @@ function renderConceptDiagramBlock(block){
       svg.append(svgNode('line',{x1:anchorX+8,y1:cy,x2:lineEndX,y2:cy,class:'concept-callout-line'}));
       svg.append(svgNode('circle',{cx:anchorX,cy,r:5.5,class:'concept-callout-dot'}));
       const callText=svgNode('text',{x:lineEndX+12,y:cy+6,'text-anchor':'start',class:'concept-callout-label'});
-      callText.textContent=block.callout.label;
+      callText.textContent=block.callout.label.length>15?block.callout.label.slice(0,14)+'…':block.callout.label;
       svg.append(callText);
     }
     figure.append(svg);
@@ -497,7 +535,7 @@ function renderConceptDiagramBlock(block){
     const layers=Array.isArray(block.layers)?block.layers:[];
     if(layers.length<3)return null;
     const svg=svgNode('svg',{viewBox:'0 0 680 340',role:'img','aria-label':block.title||'金字塔层级图',class:'concept-diagram-svg'});
-    const n=layers.length,topY=24,totalH=292,gap=6,bandH=(totalH-(n-1)*gap)/n,cx=240,minW=100,maxW=360;
+    const n=layers.length,topY=24,totalH=292,gap=6,bandH=(totalH-(n-1)*gap)/n,cx=232,minW=100,maxW=350;
     layers.forEach((layer,i)=>{
       const y1=topY+i*(bandH+gap),y2=y1+bandH;
       const w1=minW+(maxW-minW)*(i/n),w2=minW+(maxW-minW)*((i+1)/n);
@@ -505,12 +543,12 @@ function renderConceptDiagramBlock(block){
       svg.append(svgNode('polygon',{points:pts,class:'concept-pyramid-band','data-tier':i}));
       const midY=(y1+y2)/2+5;
       const label=svgNode('text',{x:cx,y:midY,'text-anchor':'middle',class:i===0?'concept-text-core':'concept-text-mid'});
-      label.textContent=layer.label;svg.append(label);
+      label.textContent=layer.label.length>16?layer.label.slice(0,15)+'…':layer.label;svg.append(label);
       if(layer.sublabel){
         const rightEdge=cx+(w1+w2)/4;
-        svg.append(svgNode('line',{x1:rightEdge+8,y1:midY-4,x2:446,y2:midY-4,class:'concept-callout-line'}));
-        const sub=svgNode('text',{x:456,y:midY,'text-anchor':'start',class:'concept-pyramid-sub'});
-        sub.textContent=layer.sublabel;svg.append(sub);
+        svg.append(svgNode('line',{x1:rightEdge+8,y1:midY-4,x2:436,y2:midY-4,class:'concept-callout-line'}));
+        const sub=svgNode('text',{x:446,y:midY,'text-anchor':'start',class:'concept-pyramid-sub'});
+        sub.textContent=layer.sublabel.length>18?layer.sublabel.slice(0,17)+'…':layer.sublabel;svg.append(sub);
       }
     });
     figure.append(svg);
@@ -551,7 +589,7 @@ function renderConceptDiagramBlock(block){
     figure.append(svg);
   }else if(type==='quadrant'){
     const svg=svgNode('svg',{viewBox:'0 0 680 390',role:'img','aria-label':block.title||'四象限矩阵图',class:'concept-diagram-svg'});
-    const left=74,right=606,top=44,bottom=332,midX=(left+right)/2,midY=(top+bottom)/2;
+    const left=110,right=570,top=44,bottom=332,midX=(left+right)/2,midY=(top+bottom)/2;
     svg.append(svgNode('rect',{x:left,y:top,width:right-left,height:bottom-top,rx:12,class:'concept-quad-frame'}));
     svg.append(svgNode('line',{x1:midX,y1:top,x2:midX,y2:bottom,class:'concept-quad-axis'}));
     svg.append(svgNode('line',{x1:left,y1:midY,x2:right,y2:midY,class:'concept-quad-axis'}));
@@ -572,8 +610,9 @@ function renderConceptDiagramBlock(block){
       const yLo=svgNode('text',{x:midX,y:362,'text-anchor':'middle',class:'concept-axis-caption'});yLo.textContent='↓ '+block.y_axis.low;svg.append(yLo);
     }
     if(block.x_axis){
-      const xLo=svgNode('text',{x:left-10,y:midY+4,'text-anchor':'end',class:'concept-axis-caption'});xLo.textContent=block.x_axis.low;svg.append(xLo);
-      const xHi=svgNode('text',{x:right+10,y:midY+4,'text-anchor':'start',class:'concept-axis-caption'});xHi.textContent=block.x_axis.high;svg.append(xHi);
+      const clip=s=>String(s||'').length>8?String(s).slice(0,7)+'…':String(s||'');
+      const xLo=svgNode('text',{x:left-10,y:midY+4,'text-anchor':'end',class:'concept-axis-caption'});xLo.textContent=clip(block.x_axis.low);svg.append(xLo);
+      const xHi=svgNode('text',{x:right+10,y:midY+4,'text-anchor':'start',class:'concept-axis-caption'});xHi.textContent=clip(block.x_axis.high);svg.append(xHi);
     }
     for(const pt of block.points||[]){
       const px=left+24+((right-left-48)*Math.max(0,Math.min(100,pt.x)))/100;
@@ -1013,8 +1052,13 @@ function renderGrowthCard(pending){
   const foot=document.createElement('div');foot.className='inline-card-foot';foot.textContent='确认后才会实际保存';
   content.append(title,description,foot);
   const actions=document.createElement('div');actions.className='inline-card-actions';
-  actions.append(makeButton('暂不处理','subtle-button',()=>sendMessage('/cancel')));
-  actions.append(makeButton('确认保存','primary-small',()=>sendMessage('/confirm '+pending.token)));
+  const runAction=(cmd,displayText)=>{
+    if(state.busy||chatSwitching)return;
+    actions.querySelectorAll('button').forEach(b=>{b.disabled=true;});
+    void sendMessage(cmd,null,{displayText});
+  };
+  actions.append(makeButton('暂不处理','subtle-button',()=>runAction('/cancel','取消成长记录变更')));
+  actions.append(makeButton('确认保存','primary-small',()=>runAction('/confirm '+pending.token,'确认保存成长记录')));
   card.append(icon,content,actions);return card;
 }
 function appendDateIfNeeded(container,turn,previousDate){
@@ -1152,12 +1196,12 @@ async function loadHistory({scroll=true,around=null}={}){
 async function loadOlder(){
   if(!state.before||!state.hasMore||state.busy||chatSwitching)return;
   stopFollowingLatest();
-  const scope=scopeKey();
+  const scope=scopeKey(),gen=historyGeneration;
   const button=$('load-older');button.disabled=true;
   const previousHeight=$('history').scrollHeight,previousTop=$('history').scrollTop;
   try{
     const page=await api('/api/history?before='+encodeURIComponent(state.before));
-    if(scope!==scopeKey())return;
+    if(scope!==scopeKey()||gen!==historyGeneration)return;
     state.turns=[...page.turns,...state.turns];state.before=page.before??null;state.hasMore=!!page.has_more;
     renderHistory(state.turns,{pending:state.pendingGrowth,keepScroll:true});
     historyPanel.scrollTo({top:previousTop+(historyPanel.scrollHeight-previousHeight),behavior:'instant'});
@@ -1292,7 +1336,8 @@ function attachStreamingCursor(container){
   }
 }
 function renderStreamingMarkdown(bubble,rawText){
-  const displayRaw=stripVisualMarkers(rawText);
+  // Strip both completed and partial trailing [[visual:... markers during streaming to prevent flicker.
+  const displayRaw=stripVisualMarkers(rawText).replace(/\[\[visual:[^\]]*$/,'').replace(/\[\[v(?:i(?:s(?:u(?:a(?:l)?)?)?)?)?$/,'');
   const chunks=splitMarkdownBlocks(displayRaw);
   let streamState=bubble._streamState;
   if(!streamState||streamState.root.parentNode!==bubble){
@@ -1328,7 +1373,7 @@ function renderStreamingMarkdown(bubble,rawText){
   const tailNodes=[...activeRendered.childNodes];
   for(const node of tailNodes)root.append(node);
   streamState.tailNodes=tailNodes;
-  bubble.dataset.copyText=rawText;
+  bubble.dataset.copyText=displayRaw;
 }
 function buildMessageActions(role,bubble,text,turnId,reviewFollowup=false){
   const actions=document.createElement('div');actions.className='message-actions';
@@ -1425,9 +1470,9 @@ function finalizePendingGroup(group,user,assistant,turn){
   syncLearningMergeButton();
   assistant.footer.querySelector('.archive-suggestions')?.remove();
   appendArchiveSuggestionCards(assistant.footer,turn.content_blocks||[],turn.id);
-  group.querySelector('.confirmation-card')?.remove();
-  if(pending){const card=renderGrowthCard(pending);if(card)group.append(card);}
   const history=$('history');
+  history.querySelectorAll('.confirmation-card').forEach(el=>el.remove());
+  if(pending){const card=renderGrowthCard(pending);if(card)group.append(card);}
   history.querySelector('.meaning-suggestion-card')?.remove();
   appendMeaningSuggestion(history,state.turns);
   observeHistoryLayout();
@@ -1441,16 +1486,16 @@ function addRetry(assistant,text,requestId,group,stateKey,statusLabel,context=nu
 }
 const REASONING_LEVELS=[
   {value:'low',short:'低',label:'快速响应',compact:'快速',triggerLabel:'快速'},
-  {value:'medium',short:'中',label:'均衡思考',compact:'均衡',triggerLabel:'均衡'},
+  {value:'medium',short:'中',label:'智能均衡',compact:'均衡',triggerLabel:'智能均衡'},
   {value:'high',short:'高',label:'深度思考',compact:'深度',triggerLabel:'深度思考'}
 ];
 const modelControlState={models:[],defaultModel:null,selectedModel:null,popoverOpen:false,view:'main'};
 function reasoningMeta(effort){
-  return REASONING_LEVELS.find(item=>item.value===effort)||REASONING_LEVELS[2];
+  return REASONING_LEVELS.find(item=>item.value===effort)||REASONING_LEVELS[1];
 }
 function getReasoningEffort(){
   const saved=localStorage.getItem('becoming-reasoning-effort');
-  return ['low','medium','high'].includes(saved)?saved:'high';
+  return ['low','medium','high'].includes(saved)?saved:'medium';
 }
 function syncReasoningUI(effort,{ratio=null}={}){
   const meta=reasoningMeta(effort);
@@ -1614,6 +1659,9 @@ const TOOL_STATUS_LABELS={
   concept_diagram_create:'绘制概念模型图…',
   card_grid_create:'整理知识卡片…',
   action_card_create:'生成探索行动卡…',
+  chart_create:'生成数据图表…',
+  diagram_create:'绘制结构关系图…',
+  image_generate:'创作辅助插画…',
   schedule_list:'查看定时任务…',
   schedule_create:'创建定时任务…',
   schedule_update:'更新定时任务…',
@@ -1712,7 +1760,10 @@ function finalizeReasoningTrace(assistant,reasoningText,elapsedSec=null){
 }
 async function runRequest(text,requestId,group,assistant,context=null,user=null){
   if(state.busy)return;
-  state.busy=true;state.controller=new AbortController();
+  const reqScope=scopeKey(),reqGen=historyGeneration;
+  const isCurrentScope=()=>reqScope===scopeKey()&&reqGen===historyGeneration;
+  const controller=new AbortController();
+  state.busy=true;state.controller=controller;
   $('send-button').hidden=true;$('stop-button').hidden=false;
   closeModelPopover();
   if($('model-trigger'))$('model-trigger').disabled=true;
@@ -1725,7 +1776,7 @@ async function runRequest(text,requestId,group,assistant,context=null,user=null)
   assistant.bubble.classList.add('streaming-placeholder');
   assistant.bubble.classList.remove('is-streaming');
   setAssistantState(assistant,'thinking');
-  let rawText='',rawReasoning='',rafId=0,reasoningStart=0,reasoningTotalMs=0,reasoningActiveSince=0,currentToolNote='',reasoningTimerId=0;
+  let rawText='',rawReasoning='',reasoningDirty=false,textDirty=false,rafId=0,reasoningStart=0,reasoningTotalMs=0,reasoningActiveSince=0,currentToolNote='',reasoningTimerId=0;
   const getReasoningElapsedSec=()=>{
     const activeMs=reasoningActiveSince?Math.max(0,performance.now()-reasoningActiveSince):0;
     const total=(reasoningTotalMs+activeMs)/1000;
@@ -1750,28 +1801,34 @@ async function runRequest(text,requestId,group,assistant,context=null,user=null)
   };
   const flushStreamRender=()=>{
     rafId=0;
-    if(rawReasoning){
+    if(!isCurrentScope())return;
+    if(reasoningDirty&&rawReasoning){
+      reasoningDirty=false;
       const trace=ensureReasoningTrace(assistant);
       const body=trace.querySelector('.reasoning-trace-body');
       renderReasoningBody(body,rawReasoning,{autoScroll:true});
       syncLiveReasoningHeader();
     }
-    if(!rawText){jumpToLatest();return;}
+    if(!textDirty||!rawText){jumpToLatest();return;}
+    textDirty=false;
     renderStreamingMarkdown(assistant.bubble,rawText);
     jumpToLatest();
   };
   try{
     const selectedModel=$('model-select')?.value||null;
     const chatStyle=getChatStyle();
-    const reasoningEffort=getReasoningEffort();
+    const uiEffort=getReasoningEffort();
+    // Send null when on default 'medium' (智能均衡) so backend adaptive reasoning optimizes token spend per query.
+    const reasoningEffort=uiEffort==='medium'?null:uiEffort;
     const response=await fetch(explorationPath('/api/chat/stream'),{
       method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({text,request_id:requestId,style:chatStyle,reasoning_effort:reasoningEffort,...(selectedModel?{model:selectedModel}:{}),...(context?{context}:{})}),signal:state.controller.signal
+      body:JSON.stringify({text,request_id:requestId,style:chatStyle,...(reasoningEffort?{reasoning_effort:reasoningEffort}:{}),...(selectedModel?{model:selectedModel}:{}),...(context?{context}:{})}),signal:state.controller.signal
     });
     if(!response.ok){const body=await response.json().catch(()=>({}));if(response.status===401&&body?.code==='auth_required'){location.replace('/login');return;}throw new Error(body.error||'发送失败');}
     let started=false;
     reasoningTimerId=setInterval(syncLiveReasoningHeader,1000);
     const turn=await consumeStream(response,(name,payload)=>{
+      if(!isCurrentScope())return;
       if(name==='status'){
         if(payload?.phase==='executing'){
           const label=TOOL_STATUS_LABELS[payload.tool]||null;
@@ -1780,7 +1837,7 @@ async function runRequest(text,requestId,group,assistant,context=null,user=null)
           syncLiveReasoningHeader();
         }else if(payload?.phase==='thinking'){
           currentToolNote='';
-          if(!started)setAssistantState(assistant,'thinking');
+          setAssistantState(assistant,'thinking');
           syncLiveReasoningHeader();
         }
       }else if(name==='reasoning'){
@@ -1790,6 +1847,7 @@ async function runRequest(text,requestId,group,assistant,context=null,user=null)
         const chunk=payload.text||'';
         if(rawReasoning.endsWith('**')&&chunk.startsWith('**'))rawReasoning+='\n\n';
         rawReasoning+=chunk;
+        reasoningDirty=true;
         if(!rafId)rafId=requestAnimationFrame(flushStreamRender);
       }else if(name==='token'){
         pauseReasoningClock();
@@ -1807,12 +1865,14 @@ async function runRequest(text,requestId,group,assistant,context=null,user=null)
         }
         setAssistantState(assistant,'responding');
         rawText+=payload.text||'';
+        textDirty=true;
         if(!rafId)rafId=requestAnimationFrame(flushStreamRender);
       }
     });
     clearInterval(reasoningTimerId);reasoningTimerId=0;
     pauseReasoningClock();
     if(rafId){cancelAnimationFrame(rafId);rafId=0;}
+    if(!isCurrentScope())return;
     const finalReasoning=rawReasoning||(turn?.reasoning||'');
     if(finalReasoning){
       finalizeReasoningTrace(assistant,finalReasoning,getReasoningElapsedSec());
@@ -1826,16 +1886,22 @@ async function runRequest(text,requestId,group,assistant,context=null,user=null)
     if(turn?.pending_growth)toast('有一项变更等待你确认');
   }catch(error){
     if(rafId){cancelAnimationFrame(rafId);rafId=0;}
-    const saved=await api('/api/requests/'+encodeURIComponent(requestId)).catch(()=>({turn:null}));
+    if(!isCurrentScope())return;
+    const stopped=error?.name==='AbortError';
+    const saved=await Promise.race([
+      api('/api/requests/'+encodeURIComponent(requestId)).catch(()=>({turn:null})),
+      new Promise(resolve=>setTimeout(()=>resolve({turn:null}),stopped?1200:4000))
+    ]);
+    if(!isCurrentScope())return;
     if(saved.turn)await loadHistory({scroll:true});
     else{
-      const hadText=Boolean(rawText.trim());
+      const cleanPartial=stripVisualMarkers(rawText);
+      const hadText=Boolean(cleanPartial.trim());
       assistant.bubble._streamState=null;
       assistant.bubble.classList.remove('streaming-placeholder','is-streaming');
-      const stopped=error?.name==='AbortError';
       if(hadText){
-        assistant.bubble.replaceChildren(renderMarkdown(streamingSafeMarkdown(rawText)));
-        assistant.bubble.dataset.copyText=rawText;
+        assistant.bubble.replaceChildren(renderMarkdown(streamingSafeMarkdown(cleanPartial)));
+        assistant.bubble.dataset.copyText=cleanPartial;
       }else{
         assistant.bubble.replaceChildren();
         assistant.bubble.dataset.copyText='';
@@ -1861,22 +1927,24 @@ async function runRequest(text,requestId,group,assistant,context=null,user=null)
   }finally{
     if(reasoningTimerId){clearInterval(reasoningTimerId);reasoningTimerId=0;}
     if(rafId){cancelAnimationFrame(rafId);rafId=0;}
-    state.busy=false;state.controller=null;
-    if($('model-trigger'))$('model-trigger').disabled=false;
-    $('stop-button').hidden=true;$('send-button').hidden=false;updateSendState();
-    if(document.documentElement.dataset.space==='chat'&&!document.querySelector('dialog[open]')){
-      $('message').focus({preventScroll:true});
+    if(state.controller===controller){
+      state.busy=false;state.controller=null;
+      if($('model-trigger'))$('model-trigger').disabled=false;
+      $('stop-button').hidden=true;$('send-button').hidden=false;updateSendState();
+      if(document.documentElement.dataset.space==='chat'&&!document.querySelector('dialog[open]')){
+        $('message').focus({preventScroll:true});
+      }
     }
   }
 }
-function sendMessage(raw,context=null){
+function sendMessage(raw,context=null,{displayText=null}={}){
   const fromInput=raw===undefined;
   const text=(fromInput?$('message').value:raw).trim();if(!text||state.busy||chatSwitching)return;
   context=context??workspaceContext;
   if(explorationId&&!state.turns.length&&text!==MEANING_START){toast('请先开始人生意义探索');return;}
   if(state.demo){state.demo=false;$('demo-notice').hidden=true;$('history').replaceChildren();}
   if(fromInput){$('message').value='';resizeComposer();}
-  const requestId=crypto.randomUUID(),pending=createPendingGroup(text);
+  const requestId=crypto.randomUUID(),pending=createPendingGroup(displayText||text);
   return runRequest(text,requestId,pending.group,pending.assistant,context,pending.user);
 }
 function updateSendState(){

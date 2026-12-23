@@ -1,6 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {lookup} from 'node:dns/promises';
 import {isIP} from 'node:net';
+import {isPrivateIp} from './capabilities/research.mjs';
 
 export const PUSH_CHANNEL_KINDS=Object.freeze({
   feishu:'飞书机器人',
@@ -16,32 +17,13 @@ const TRACKING_PARAMS=/^(?:utm_[a-z0-9_]+|spm|from|isappinstalled|fbclid|gclid|r
 const CJK_STOP=/[的了在是我有和就不人都一个上也很到说要去你会着没有看好好吧呢吗呀啊哦嘛这那把被让给向从对为与及或而但并]/g;
 const WORD_STOP=new Set(['the','and','for','with','from','that','this','are','was','were','have','has','will','about','into','over','after','new','news','update','today','最新','消息','新闻','动态','更新','提醒','定时','任务','今天','今日']);
 
-function isPrivateIpv4(ip){
-  const parts=ip.split('.').map(Number);
-  if(parts.length!==4||parts.some(n=>!Number.isInteger(n)||n<0||n>255))return true;
-  const [a,b]=parts;
-  return a===0||a===10||a===127||(a===169&&b===254)||(a===172&&b>=16&&b<=31)||(a===192&&b===168)||(a===100&&b>=64&&b<=127)||a>=224;
-}
-function isPrivateIp(ip){
-  const version=isIP(ip);
-  if(version===4)return isPrivateIpv4(ip);
-  if(version===6){
-    const lower=ip.toLowerCase();
-    if(lower==='::1'||lower==='::')return true;
-    if(lower.startsWith('::ffff:'))return isPrivateIpv4(lower.slice(7));
-    if(lower.startsWith('fc')||lower.startsWith('fd')||lower.startsWith('fe8')||lower.startsWith('fe9')||lower.startsWith('fea')||lower.startsWith('feb'))return true;
-    return false;
-  }
-  return true;
-}
-
 export async function validatePushEndpoint(rawUrl,{allowLoopback=false}={}){
   if(typeof rawUrl!=='string'||!rawUrl.trim()||rawUrl.trim().length>1024)throw Error('Push endpoint URL is required');
   let parsed;
   try{parsed=new URL(rawUrl.trim());}catch{throw Error('Invalid push endpoint URL');}
   if(parsed.username||parsed.password)throw Error('Push endpoint must not include embedded credentials');
-  const host=parsed.hostname.toLowerCase();
-  const isLoopback=host==='localhost'||host==='127.0.0.1'||host==='::1'||host==='[::1]';
+  const host=parsed.hostname.replace(/^\[|\]$/g,'').toLowerCase();
+  const isLoopback=host==='localhost'||host==='127.0.0.1'||host==='::1';
   if(parsed.protocol==='http:'){
     if(!(allowLoopback&&isLoopback))throw Error('Push endpoint must use HTTPS');
   }else if(parsed.protocol!=='https:'){
@@ -326,7 +308,12 @@ export class PushService{
     this._presence.set(id,{activeInChat:entry.activeInChat,conversationId:entry.conversationId,lastSeen:entry.lastSeen});
     return ()=>{
       this._clients.delete(entry);
-      this._presence.delete(id);
+      // Only clear presence if no newer/sibling connection still holds the same client_id.
+      let stillConnected=false;
+      for(const client of this._clients){
+        if(client.id===id){stillConnected=true;break;}
+      }
+      if(!stillConnected)this._presence.delete(id);
     };
   }
 

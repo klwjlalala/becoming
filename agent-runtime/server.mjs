@@ -1,11 +1,13 @@
 import {createServer} from 'node:http';
-import {readFileSync,mkdirSync} from 'node:fs';
+import {createReadStream,readFileSync,mkdirSync} from 'node:fs';
 import {resolve,dirname,join} from 'node:path';
 import {Gateway} from './agent.mjs';
 import {AuthStore,RateLimiter,parseCookie} from './auth.mjs';
 import {UserRuntimeManager,buildUserRuntime} from './user-runtime.mjs';
 import {PUSH_CHANNEL_KINDS} from './push.mjs';
 import {filterPastSnapshot,parsePastRange} from './past.mjs';
+
+const trustProxy=process.env.BECOMING_TRUST_PROXY==='1';
 
 const port=Number(process.env.BECOMING_LOCAL_PORT||4310);
 const host='127.0.0.1:'+port;
@@ -54,17 +56,20 @@ if(authEnabled){
   });
 }
 
-setInterval(()=>{
-  if(authEnabled)runtimeManager.tickWorkers().catch(()=>console.error('Background worker tick failed'));
-  else defaultRuntime.worker.tick().catch(()=>console.error('Background worker tick failed'));
-},1000).unref();
+const workerTimer=setInterval(()=>{
+  if(authEnabled)runtimeManager.tickWorkers().catch(err=>console.error('Background worker tick failed:',err?.message||err));
+  else defaultRuntime.worker.tick().catch(err=>console.error('Background worker tick failed:',err?.message||err));
+},1000);
+workerTimer.unref();
 
+let schedulerTimer=null;
 if(process.env.BECOMING_DISABLE_SCHEDULER!=='1'){
   const schedulerInterval=Math.max(1000,Number(process.env.BECOMING_SCHEDULER_INTERVAL_MS||15000));
   if(authEnabled){
-    setInterval(()=>{
-      runtimeManager.tickSchedulers(authStore).catch(()=>console.error('Scheduled task tick failed'));
-    },schedulerInterval).unref();
+    schedulerTimer=setInterval(()=>{
+      runtimeManager.tickSchedulers(authStore).catch(err=>console.error('Scheduled task tick failed:',err?.message||err));
+    },schedulerInterval);
+    schedulerTimer.unref();
   }else{
     defaultRuntime.scheduler.start(schedulerInterval);
   }
@@ -333,7 +338,8 @@ async function mergeLearningNotes(gateway,record,excerpt){
     }
   ];
   try{
-    const raw=await gateway.complete(prompt,{signal:AbortSignal.timeout(10000),reasoningEffort:'low'});
+    const utilityModel=process.env.BECOMING_UTILITY_MODEL?.trim()||null;
+    const raw=await gateway.complete(prompt,{signal:AbortSignal.timeout(10000),reasoningEffort:'low',...(utilityModel?{model:utilityModel}:{})});
     const cleaned=String(raw||'').trim().replace(/^```(?:markdown|md)?\s*|\s*```$/gi,'').trim();
     if(!cleaned)return {merged_notes:fallback,source:'fallback'};
     return {merged_notes:cleaned.slice(0,4000),source:'llm'};
@@ -343,32 +349,46 @@ async function mergeLearningNotes(gateway,record,excerpt){
 }
 
 function json(res,status,body,extraHeaders={}){
+  if(res.destroyed||res.writableEnded)return;
   res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...extraHeaders});
   res.end(JSON.stringify(body));
 }
 function event(res,name,data){if(!res.destroyed&&!res.writableEnded)res.write('event: '+name+'\ndata: '+JSON.stringify(data)+'\n\n');}
 async function body(req,maxBytes=100000){
-  let data='';for await(const chunk of req){data+=chunk;if(Buffer.byteLength(data)>maxBytes)throw Error('Request too large');}
-  return JSON.parse(data);
+  const chunks=[];
+  let totalBytes=0;
+  for await(const chunk of req){
+    const buf=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk);
+    totalBytes+=buf.length;
+    if(totalBytes>maxBytes)throw Error('Request too large');
+    chunks.push(buf);
+  }
+  return JSON.parse(Buffer.concat(chunks,totalBytes).toString('utf8'));
 }
 function isHttpsRequest(req){
-  return publicOriginRaw.startsWith('https://')||String(req.headers['x-forwarded-proto']||'').split(',')[0].trim()==='https';
+  return publicOriginRaw.startsWith('https://')||(trustProxy&&String(req.headers['x-forwarded-proto']||'').split(',')[0].trim()==='https');
 }
 function sessionCookieHeader(req,token,maxAgeSeconds){
   const secure=isHttpsRequest(req)?'; Secure':'';
   return `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAgeSeconds}${secure}`;
 }
 function clientKey(req){
-  const forwarded=String(req.headers['x-forwarded-for']||'').split(',')[0].trim();
-  return forwarded||req.socket?.remoteAddress||'local';
+  if(trustProxy){
+    const forwarded=String(req.headers['x-forwarded-for']||'').split(',')[0].trim();
+    if(forwarded)return forwarded;
+  }
+  return req.socket?.remoteAddress||'local';
 }
 
-createServer(async(req,res)=>{
+const server=createServer(async(req,res)=>{
+  try{
   res.setHeader('X-Content-Type-Options','nosniff');
-  res.setHeader('Content-Security-Policy',"default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+  res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
   const expectedOrigin=allowedOriginByHost.get(req.headers.host);
   if(!expectedOrigin||(req.headers.origin&&req.headers.origin!==expectedOrigin))return json(res,403,{error:'Forbidden origin'});
-  const url=new URL(req.url,'http://'+host),p=url.pathname;
+  let url;
+  try{url=new URL(req.url,'http://'+host);}catch{return json(res,400,{error:'Invalid request URL'});}
+  const p=url.pathname;
 
   if((req.method==='GET'||req.method==='HEAD')&&p==='/favicon.ico'){
     res.writeHead(204,{'Cache-Control':'public, max-age=86400'});
@@ -420,7 +440,7 @@ createServer(async(req,res)=>{
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
     if(!authLimiter.check('reg:'+clientKey(req)))return json(res,429,{error:'操作过于频繁，请稍后再试'});
     try{
-      const result=authStore.register(await body(req,16000));
+      const result=await authStore.registerAsync(await body(req,16000));
       return json(res,201,{user:result.user},{'Set-Cookie':sessionCookieHeader(req,result.token,2592000)});
     }catch(error){
       return json(res,400,{error:error?.message||'注册失败'});
@@ -431,7 +451,7 @@ createServer(async(req,res)=>{
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
     if(!authLimiter.check('login:'+clientKey(req)))return json(res,429,{error:'尝试次数过多，请稍后再试'});
     try{
-      const result=authStore.login(await body(req,16000));
+      const result=await authStore.loginAsync(await body(req,16000));
       return json(res,200,{user:result.user},{'Set-Cookie':sessionCookieHeader(req,result.token,2592000)});
     }catch(error){
       return json(res,401,{error:error?.message||'账号或密码错误'});
@@ -452,9 +472,12 @@ createServer(async(req,res)=>{
 
   if(req.method==='GET'&&p.startsWith('/api/assets/')){
     const id=p.slice('/api/assets/'.length);
-    const found=assetStore.read(id);if(!found)return json(res,404,{error:'Asset not found'});
-    res.writeHead(200,{'Content-Type':found.asset.mime_type,'Content-Length':found.buffer.length,'Cache-Control':'private, max-age=3600','X-Content-Type-Options':'nosniff'});
-    return res.end(found.buffer);
+    const asset=assetStore.get(id);if(!asset)return json(res,404,{error:'Asset not found'});
+    res.writeHead(200,{'Content-Type':asset.mime_type,'Content-Length':asset.size_bytes,'Cache-Control':'private, max-age=3600','X-Content-Type-Options':'nosniff'});
+    const stream=createReadStream(asset.path);
+    stream.on('error',()=>{if(!res.destroyed&&!res.writableEnded)res.end();});
+    stream.pipe(res);
+    return;
   }
   if(p==='/api/meaning-explorations'){
     if(req.method==='GET')return json(res,200,{explorations:store.meaningExplorations()});
@@ -530,10 +553,10 @@ createServer(async(req,res)=>{
   }
   if(req.method==='DELETE'&&p==='/api/local-data/daily-chat'){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
-    const operation=agent.tail.then(()=>{growth.cancel('default');compactor?.clear('default');store.deleteConversation('default');});
-    agent.tail=operation.catch(()=>{});
-    try{await operation;return json(res,200,{deleted:true});}
-    catch{return json(res,500,{error:'Unable to clear daily chat'});}
+    try{
+      await agent.enqueue('default',()=>{growth.cancel('default');compactor?.clear('default');store.deleteConversation('default');});
+      return json(res,200,{deleted:true});
+    }catch{return json(res,500,{error:'Unable to clear daily chat'});}
   }
   if(req.method==='GET'&&p==='/api/life-compass')return json(res,200,compassPayload());
   if(req.method==='PUT'&&p==='/api/life-compass'){
@@ -805,7 +828,9 @@ createServer(async(req,res)=>{
       if(!res.writableEnded)event(res,name,payload);
     },{activeInChat,conversationId:conv,clientId});
     const ping=setInterval(()=>{
-      if(!res.writableEnded)res.write(': ping\n\n');
+      if(!res.destroyed&&!res.writableEnded){
+        try{res.write(': ping\n\n');}catch{}
+      }
     },25000);
     ping.unref?.();
     const cleanup=()=>{
@@ -919,7 +944,7 @@ createServer(async(req,res)=>{
     let input,requestId,context=null,selectedModel=null,chatStyle=null,reasoningEffort=null;
     try{
       const b=await body(req,5_000_000);input=b.text;requestId=b.request_id;context=b.context??null;selectedModel=b.model??null;chatStyle=b.style??null;reasoningEffort=b.reasoning_effort??null;
-      if(typeof input!=='string'||!input.trim()||typeof requestId!=='string'||!/^[0-9a-f-]{36}$/i.test(requestId))throw Error();
+      if(typeof input!=='string'||!input.trim()||input.length>96000||typeof requestId!=='string'||!/^[0-9a-f-]{36}$/i.test(requestId))throw Error();
       if(selectedModel!==null&&(typeof selectedModel!=='string'||!/^[A-Za-z0-9._:/-]{1,128}$/.test(selectedModel)))throw Error();
       if(chatStyle!==null&&(typeof chatStyle!=='string'||!['warm','playful','direct','calm'].includes(chatStyle)))throw Error();
       if(reasoningEffort!==null&&(typeof reasoningEffort!=='string'||!['low','medium','high'].includes(reasoningEffort)))throw Error();
@@ -936,13 +961,52 @@ createServer(async(req,res)=>{
     req.on('aborted',()=>controller.abort());
     res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-cache, no-transform','Connection':'keep-alive','X-Accel-Buffering':'no'});
     res.flushHeaders?.();
+    const heartbeat=setInterval(()=>{
+      if(!res.destroyed&&!res.writableEnded){
+        try{res.write(': ping\n\n');}catch{}
+      }
+    },15000);
+    heartbeat.unref?.();
     try{
       const turn=await agent.replyStream(input,conversationId,{signal:controller.signal,requestId,context,model:selectedModel,style:chatStyle,reasoningEffort,onToken:token=>event(res,'token',{text:token}),onReasoning:text=>event(res,'reasoning',{text}),onStatus:status=>event(res,'status',status)});
       if(!controller.signal.aborted)event(res,'done',{turn});
     }catch(error){
+      if(error?.name!=='AbortError')console.error('Chat stream failed:',error?.message||error);
       if(!controller.signal.aborted)event(res,'error',{message:error?.name==='AbortError'?'回复已停止':'暂时无法获取回复，请检查模型服务后重试'});
-    }finally{if(!res.writableEnded)res.end();}
+    }finally{
+      clearInterval(heartbeat);
+      if(!res.writableEnded)res.end();
+    }
     return;
   }
   return json(res,404,{error:'Not found'});
-}).listen(port,'127.0.0.1',()=>console.log('Becoming AI friend: http://'+host));
+  }catch(error){
+    console.error('Unhandled request error:',error?.message||error);
+    if(!res.headersSent)json(res,500,{error:'Internal server error'});
+    else if(!res.writableEnded)res.end();
+  }
+});
+
+server.listen(port,'127.0.0.1',()=>console.log('Becoming AI friend: http://'+host));
+
+let shuttingDown=false;
+function shutdown(){
+  if(shuttingDown)return;
+  shuttingDown=true;
+  clearInterval(workerTimer);
+  if(schedulerTimer)clearInterval(schedulerTimer);
+  server.close(()=>{
+    try{runtimeManager?.closeAll();}catch{}
+    try{defaultRuntime?.close();}catch{}
+    try{authStore?.close();}catch{}
+    process.exit(0);
+  });
+  setTimeout(()=>{
+    try{runtimeManager?.closeAll();}catch{}
+    try{defaultRuntime?.close();}catch{}
+    try{authStore?.close();}catch{}
+    process.exit(0);
+  },3000).unref();
+}
+process.on('SIGINT',shutdown);
+process.on('SIGTERM',shutdown);

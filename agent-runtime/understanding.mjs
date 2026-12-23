@@ -71,11 +71,12 @@ export function parseProposal(raw,turns,claims,priorByClaim=new Map()){
  return {evidence,operations,confirmation};
 }
 export class PersonalUnderstanding{
- constructor(store,model){this.store=store;this.model=model;this.db=store.db;this.db.exec(SCHEMA);this.lastSearch=null;
+ constructor(store,model,{utilityModel=null}={}){this.store=store;this.model=model;this.utilityModel=utilityModel;this.db=store.db;this.db.exec(SCHEMA);this.lastSearch=null;
   this.db.exec("UPDATE understanding_jobs SET status='pending' WHERE status='running' AND attempts<3");
   this.db.exec("UPDATE understanding_jobs SET status='failed' WHERE status='running' AND attempts>=3");
   this.db.exec("UPDATE background_jobs SET status='done',error=NULL WHERE kind='personal_understanding.process' AND turn_id IN (SELECT source_turn_id FROM understanding_jobs WHERE status='done')");
  }
+ _utilityOpts(){return {reasoningEffort:'low',...(this.utilityModel?{model:this.utilityModel}:{})};}
  evidence(versionId,limit=1000){return this.db.prepare('SELECT e.*,ce.relation FROM understanding_claim_evidence ce JOIN understanding_evidence e ON e.id=ce.evidence_id WHERE ce.claim_version_id=? ORDER BY e.id DESC LIMIT ?').all(versionId,limit);}
  current(id){const r=this.db.prepare('SELECT c.id,v.version,v.content,v.dimension,v.basis,v.scope_json,v.temporal_scope,v.support_level,v.user_validation,v.status,v.id AS version_id,c.updated_at FROM understanding_claims c JOIN understanding_claim_versions v ON v.claim_id=c.id AND v.version=c.current_version WHERE c.id=?').get(id);return r?this.decode(r):null;}
  decode(r){const {scope_json,...rest}=r;return {...rest,scope:JSON.parse(scope_json)};}
@@ -105,21 +106,26 @@ export class PersonalUnderstanding{
  history(id){return this.db.prepare('SELECT * FROM understanding_claim_versions WHERE claim_id=? ORDER BY version').all(id).map(v=>({...v,evidence:this.evidence(v.id)}));}
  revisions(id){return this.db.prepare('SELECT * FROM understanding_revisions WHERE claim_id=? ORDER BY id').all(id);}
  overlap(q,c,n=4){const x=terms(c.content+' '+this.evidence(c.version_id,n).map(e=>e.quote).join(' ')+' '+JSON.stringify(c.scope));return [...q].filter(t=>x.has(t)).length;}
- retrieve(query,limit=7){
-  check(integer(limit)&&limit>=0&&limit<=7,'Invalid limit');if(!query.trim()||!limit)return [];
+ retrieve(query,limit=7,{traceOut=null}={}){
+  const setTrace=t=>{this.lastSearch=t;if(traceOut)traceOut.value=t;};
+  check(integer(limit)&&limit>=0&&limit<=7,'Invalid limit');if(!query.trim()||!limit){setTrace({candidate_ids:[],selected_ids:[],query_mode:'empty'});return [];}
   const reflective=has(query,PERSONAL_QUERY_CUES);
   const suppression=has(query,LISTEN_ONLY_CUES)?'listen_only':has(query,THIRD_PARTY_ONLY_CUES)&&!has(query,['我自己','我也','我为什么','我感到','让我','对我来说'])?'third_party_only':has(query,TRANSIENT_MOOD_CUES)&&!reflective?'transient_mood':null;
-  if(suppression){this.lastSearch={candidate_ids:[],selected_ids:[],query_mode:'suppressed',suppression_reason:suppression};return [];}
+  if(suppression){setTrace({candidate_ids:[],selected_ids:[],query_mode:'suppressed',suppression_reason:suppression});return [];}
   const claims=this.list(),q=terms(query);
   const selected=claims.map(c=>{let score=this.overlap(q,c);if(score)score+=2+(c.support_level==='high'?1:0);if(reflective)score+=3;
    if(has(query,['取舍','约束','收入','稳定','现实'])&&['constraints','tensions'].includes(c.dimension))score+=3;
    if(has(query,['真正想要','想要的生活','价值观','人生意义','人生方向'])){if(['values','motivation','needs','goals'].includes(c.dimension))score+=2;if(this.evidence(c.version_id).some(e=>e.kind==='experience'&&e.relation!=='counter'))score+=3;}
    if(has(query,['变化','改变','以前和现在'])&&['cognition','self_concept','patterns'].includes(c.dimension))score+=2;
    if(c.status==='disputed')score--;return {c,score};}).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||b.c.updated_at.localeCompare(a.c.updated_at)).slice(0,limit).map(x=>x.c);
-  this.lastSearch={candidate_ids:claims.map(c=>c.id),selected_ids:selected.map(c=>c.id),query_mode:reflective?'reflective':'lexical'};return selected;
+  setTrace({candidate_ids:claims.map(c=>c.id),selected_ids:selected.map(c=>c.id),query_mode:reflective?'reflective':'lexical'});return selected;
  }
- payload(c,withIds=false){const {id,version_id,updated_at,...fields}=c;return {claim_id:id,...fields,evidence:this.evidence(version_id,4).map(e=>({...(withIds?{evidence_id:e.id}:{}),quote:e.quote,kind:e.kind,relation:e.relation,recorded_at:e.recorded_at,event_time:e.event_time}))};}
- context(claims){const p=claims.slice(0,7).map(c=>this.payload(c));while(JSON.stringify(p).length>6000&&p.length)p.pop();return UNDERSTANDING_CONTEXT+'\n'+JSON.stringify(p);}
+ payload(c,withIds=false,{compact=false}={}){
+  const {id,version_id,updated_at,...fields}=c;
+  const maxEv=compact?2:4;
+  return {claim_id:id,...fields,evidence:this.evidence(version_id,maxEv).map(e=>({...(withIds?{evidence_id:e.id}:{}),quote:compact&&e.quote.length>160?e.quote.slice(0,160)+'…':e.quote,kind:e.kind,relation:e.relation,recorded_at:e.recorded_at,event_time:e.event_time}))};
+ }
+ context(claims){const p=claims.slice(0,7).map(c=>this.payload(c,false,{compact:true}));while(JSON.stringify(p).length>3600&&p.length)p.pop();return UNDERSTANDING_CONTEXT+'\n'+JSON.stringify(p);}
  support(versionId,validation){const evidence=this.evidence(versionId),supports=evidence.filter(e=>e.relation!=='counter');if(evidence.some(e=>e.relation==='counter'))return 'low';if(validation==='confirmed')return 'high';const n=new Set(supports.map(e=>e.source_turn_id)).size,dates=new Set(supports.map(e=>e.recorded_at.slice(0,10))).size;return n>=3&&dates>=2?'high':n>=2?'medium':'low';}
  insertEvidence(turn,e){this.db.prepare('INSERT OR IGNORE INTO understanding_evidence(source_turn_id,quote,kind,event_time,recorded_at) VALUES(?,?,?,?,?)').run(turn.turn_id,e.quote,e.kind,e.event_time,turn.recorded_at);return this.db.prepare('SELECT id FROM understanding_evidence WHERE source_turn_id=? AND quote=?').get(turn.turn_id,e.quote).id;}
  link(v,e,relation){this.db.prepare('INSERT OR IGNORE INTO understanding_claim_evidence VALUES(?,?,?)').run(v,e,relation);}
@@ -160,29 +166,36 @@ export class PersonalUnderstanding{
  enqueue(turnId){
   const t=this.store.turn(turnId);check(t,'Missing source');this.db.prepare("INSERT OR IGNORE INTO understanding_jobs(job_key,source_turn_id,kind,status,created_at,updated_at) VALUES(?,?,?,'pending',?,?)").run('turn:'+turnId,turnId,isUrgent(t.user)?'immediate':'normal',now(),now());
  }
- async processPending(targetId=null){
+ async processPending(targetId=null,{signal=null}={}){
   const jobs=this.db.prepare("SELECT j.id AS job_id,j.attempts AS attempts,j.last_error AS last_error,t.id AS turn_id,t.user AS user_text,t.assistant AS assistant_text,t.created_at AS recorded_at FROM understanding_jobs j JOIN turns t ON t.id=j.source_turn_id WHERE j.status IN ('pending','failed') AND j.attempts<3 ORDER BY CASE WHEN j.source_turn_id=? THEN -1 WHEN j.kind='immediate' THEN 0 ELSE 1 END,j.id LIMIT 5").all(targetId);
   if(!jobs.length)return [];
   const q=terms(jobs.map(t=>t.user_text).join('\n')),claims=this.list().sort((a,b)=>this.overlap(q,b,3)-this.overlap(q,a,3)||b.updated_at.localeCompare(a.updated_at)).slice(0,15),prior=new Map(claims.map(c=>[c.id,new Set(this.evidence(c.version_id,4).map(e=>e.id))]));
-  const payload={turns:jobs.map((t,i)=>({turn_index:i,source_turn_id:t.turn_id,user_text:t.user_text,assistant_text:t.assistant_text,recorded_at:t.recorded_at})),current_claims:claims.map(c=>this.payload(c,true)),rules:{max_turns:5,no_write_is_valid:true,source_of_evidence:'user_text_only'}};
+  const compactAssistant=rawText=>{
+   const str=String(rawText||'');
+   if(str.length<=800)return str;
+   const questions=(str.match(/[^。\n！？!?]*[?？]/g)||[]).slice(-3).join(' ');
+   const tail=str.slice(-600);
+   return (questions&&!tail.includes(questions)?questions+'\n…\n':'')+tail;
+  };
+  const payload={turns:jobs.map((t,i)=>({turn_index:i,source_turn_id:t.turn_id,user_text:t.user_text,assistant_text:compactAssistant(t.assistant_text),recorded_at:t.recorded_at})),current_claims:claims.map(c=>this.payload(c,true)),rules:{max_turns:5,no_write_is_valid:true,source_of_evidence:'user_text_only'}};
   this.store.transaction(()=>{for(const j of jobs)this.db.prepare("UPDATE understanding_jobs SET status='running',attempts=attempts+1,updated_at=? WHERE id=?").run(now(),j.job_id);});
   let failure='update_failed';
   try{
    const revisionRules='\n修订说明：SUPERSEDE 表示新版本替代旧认识。已被用户纠正的旧陈述保留在旧版本中，不需要重挂。REFINE/SUPERSEDE 的 prior_evidence 只允许 support 或 qualifies；旧证据不支持新命题时直接省略（prior_evidence: []）。例如旧认识“创业是目标”被纠正为“选择权是目标”，只挂本轮真实纠正原话作为 support，旧创业证据不要标 counter 重挂到新版本。CREATE、REINFORCE 同样不得包含 counter。无法解释的真实冲突应使用 DISPUTE。';
    const retry=jobs.some(j=>j.attempts>0)?'\n本批之前未通过程序校验。请重新生成完整提案，重点检查 evidence 原话、引用 ID、当前版本、操作与关系限制。'+(jobs.some(j=>j.last_error==='invalid_support_relation')?' 上次支持/反证关系不合法：CREATE/REFINE/SUPERSEDE/REINFORCE 不得包含 counter；不要把已被替代的旧证据挂到新版本。':''):'';
-   const raw=await this.model.complete([{role:'system',content:UPDATE_PROMPT+revisionRules+retry},{role:'user',content:JSON.stringify(payload)}]);
+   const raw=await this.model.complete([{role:'system',content:UPDATE_PROMPT+revisionRules+retry},{role:'user',content:JSON.stringify(payload)}],{...this._utilityOpts(),...(signal?{signal}:{})});
    let proposal;try{proposal=parseProposal(raw,jobs,claims,prior);}catch(e){failure=e.message==='Missing support'?'invalid_support_relation':'invalid_proposal';throw e;}
    const written=this.store.transaction(()=>{for(const j of jobs)check(this.store.turn(j.turn_id),'Source removed');const ids=this.apply(proposal,jobs);for(const j of jobs)this.db.prepare("UPDATE understanding_jobs SET status='done',last_error=NULL,updated_at=? WHERE id=?").run(now(),j.job_id);return ids;});
    return written;
   }catch(e){this.store.transaction(()=>{for(const j of jobs)this.db.prepare("UPDATE understanding_jobs SET status='failed',last_error=?,updated_at=? WHERE id=?").run(failure,now(),j.job_id);});throw e;}
  }
- async processTurn(id){
+ async processTurn(id,{signal=null}={}){
   // Register already queued turns before choosing a batch. All source turns
   // were durably committed by the Agent; acknowledgements remain per turn.
   this.enqueue(id);
   for(const j of this.db.prepare("SELECT turn_id FROM background_jobs WHERE kind='personal_understanding.process' AND status IN ('pending','running') ORDER BY priority DESC,id LIMIT 20").all())this.enqueue(j.turn_id);
   const status=()=>this.db.prepare('SELECT status,attempts FROM understanding_jobs WHERE source_turn_id=?').get(id);
-  if(status().status!=='done'){check(status().attempts<3,'Understanding attempts exhausted');await this.processPending(id);}
+  if(status().status!=='done'){check(status().attempts<3,'Understanding attempts exhausted');await this.processPending(id,{signal});}
   this.resolveDeferred();check(status().status==='done','Understanding job not completed');
  }
  confirmationKind(s){

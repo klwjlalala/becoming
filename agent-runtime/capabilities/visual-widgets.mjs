@@ -181,8 +181,9 @@ export function registerRichVisualCapabilities(registry){
 
   registry.register({
     name:'concept_diagram_create',
-    description:'Create an inline editorial conceptual diagram (SVG) to visualize mental models, frameworks, or learning strategies. Supports 5 schemas: "concentric" (2-4 rings from core to outer with optional callout pointer, great for Zone of Proximal Development / core-to-edge models), "pyramid" (3-5 hierarchical layers top to bottom), "cycle" (3-6 steps in a feedback loop/flywheel), "timeline" (3-6 sequential milestones), and "quadrant" (2x2 matrix with x_axis, y_axis, 4 quadrant labels, and plotted points 0..100). Place the returned embed_marker on its own line where the visual should appear.',
+    description:'Create an inline conceptual SVG diagram: concentric (2-4 layers + optional callout), pyramid (3-5 layers), cycle (3-6 steps + center_label), timeline (3-6 steps), or quadrant (x_axis, y_axis, 4 quadrants, points 0..100). Put returned embed_marker on its own line.',
     category:'visualization',
+    parallelSafe:true,
     keywords:['概念图','模型图','同心圆','最近发展区','金字塔','四象限','矩阵','闭环','飞轮','时间线','concept diagram','concentric','pyramid','quadrant','cycle','timeline'],
     alwaysAvailable:true,
     parameters:{
@@ -191,73 +192,14 @@ export function registerRichVisualCapabilities(registry){
         diagram_type:{type:'string',enum:[...CONCEPT_DIAGRAM_TYPES]},
         title:{type:'string',maxLength:120},
         caption:{type:'string',maxLength:260},
-        layers:{
-          type:'array',
-          minItems:2,
-          maxItems:5,
-          items:{
-            type:'object',
-            properties:{
-              label:{type:'string',minLength:1,maxLength:40},
-              sublabel:{type:'string',maxLength:80}
-            },
-            required:['label'],
-            additionalProperties:false
-          }
-        },
-        callout:{
-          type:'object',
-          properties:{
-            layer_index:{type:'integer',minimum:0,maximum:3},
-            label:{type:'string',minLength:1,maxLength:32}
-          },
-          required:['layer_index','label'],
-          additionalProperties:false
-        },
+        layers:{type:'array',minItems:2,maxItems:5,items:{type:'object',properties:{label:{type:'string',minLength:1,maxLength:40},sublabel:{type:'string',maxLength:60}},required:['label'],additionalProperties:false}},
+        callout:{type:'object',properties:{layer_index:{type:'integer',minimum:0,maximum:3},label:{type:'string',minLength:1,maxLength:32}},required:['layer_index','label'],additionalProperties:false},
         center_label:{type:'string',maxLength:32},
-        steps:{
-          type:'array',
-          minItems:3,
-          maxItems:6,
-          items:{
-            type:'object',
-            properties:{
-              stage:{type:'string',maxLength:20},
-              label:{type:'string',minLength:1,maxLength:36},
-              sublabel:{type:'string',maxLength:90}
-            },
-            required:['label'],
-            additionalProperties:false
-          }
-        },
-        x_axis:{
-          type:'object',
-          properties:{low:{type:'string',minLength:1,maxLength:24},high:{type:'string',minLength:1,maxLength:24}},
-          required:['low','high'],
-          additionalProperties:false
-        },
-        y_axis:{
-          type:'object',
-          properties:{low:{type:'string',minLength:1,maxLength:24},high:{type:'string',minLength:1,maxLength:24}},
-          required:['low','high'],
-          additionalProperties:false
-        },
+        steps:{type:'array',minItems:3,maxItems:6,items:{type:'object',properties:{stage:{type:'string',maxLength:20},label:{type:'string',minLength:1,maxLength:36},sublabel:{type:'string',maxLength:90}},required:['label'],additionalProperties:false}},
+        x_axis:{type:'object',properties:{low:{type:'string',minLength:1,maxLength:24},high:{type:'string',minLength:1,maxLength:24}},required:['low','high'],additionalProperties:false},
+        y_axis:{type:'object',properties:{low:{type:'string',minLength:1,maxLength:24},high:{type:'string',minLength:1,maxLength:24}},required:['low','high'],additionalProperties:false},
         quadrants:{type:'array',minItems:4,maxItems:4,items:{type:'string',minLength:1,maxLength:28}},
-        points:{
-          type:'array',
-          maxItems:10,
-          items:{
-            type:'object',
-            properties:{
-              label:{type:'string',minLength:1,maxLength:32},
-              x:{type:'number',minimum:0,maximum:100},
-              y:{type:'number',minimum:0,maximum:100},
-              highlight:{type:'boolean'}
-            },
-            required:['label','x','y'],
-            additionalProperties:false
-          }
-        }
+        points:{type:'array',maxItems:10,items:{type:'object',properties:{label:{type:'string',minLength:1,maxLength:32},x:{type:'number',minimum:0,maximum:100},y:{type:'number',minimum:0,maximum:100},highlight:{type:'boolean'}},required:['label','x','y'],additionalProperties:false}}
       },
       required:['diagram_type'],
       additionalProperties:false
@@ -271,7 +213,7 @@ export function registerRichVisualCapabilities(registry){
         block_type:block.type,
         diagram_type:block.diagram_type,
         embed_marker:embedMarker,
-        note:`Place ${embedMarker} on its own line in your reply right where this diagram belongs.`,
+        note:`Place ${embedMarker} on its own line in your reply.`,
         blocks:[block]
       };
     }
@@ -279,8 +221,9 @@ export function registerRichVisualCapabilities(registry){
 
   registry.register({
     name:'card_grid_create',
-    description:'Create a minimalist 2-column or 3-column icon card grid to present parallel knowledge domains, dimensions, options, or blind spots cleanly instead of plain bullet lists. Each card has a monochrome icon, title, concise description, optional tag, and optional click-to-explore prompt. Place the returned embed_marker on its own line where the grid should appear.',
+    description:'Create a 2- or 3-column icon card grid for parallel domains/options with optional click-to-explore prompt. Put returned embed_marker on its own line.',
     category:'visualization',
+    parallelSafe:true,
     keywords:['卡片网格','知识领域','多维对比','模块展示','知识盲区','card grid','domains','grid','cards'],
     alwaysAvailable:true,
     parameters:{
@@ -288,23 +231,7 @@ export function registerRichVisualCapabilities(registry){
       properties:{
         title:{type:'string',maxLength:120},
         columns:{type:'integer',enum:[2,3]},
-        cards:{
-          type:'array',
-          minItems:2,
-          maxItems:9,
-          items:{
-            type:'object',
-            properties:{
-              icon:{type:'string',enum:[...CARD_GRID_ICONS]},
-              title:{type:'string',minLength:1,maxLength:48},
-              description:{type:'string',minLength:1,maxLength:160},
-              tag:{type:'string',maxLength:20},
-              prompt:{type:'string',maxLength:300,description:'Optional follow-up chat prompt sent when the user clicks this card.'}
-            },
-            required:['icon','title','description'],
-            additionalProperties:false
-          }
-        }
+        cards:{type:'array',minItems:2,maxItems:9,items:{type:'object',properties:{icon:{type:'string',maxLength:32},title:{type:'string',minLength:1,maxLength:48},description:{type:'string',minLength:1,maxLength:160},tag:{type:'string',maxLength:20},prompt:{type:'string',maxLength:300}},required:['icon','title','description'],additionalProperties:false}}
       },
       required:['cards'],
       additionalProperties:false
@@ -319,7 +246,7 @@ export function registerRichVisualCapabilities(registry){
         card_count:block.cards.length,
         columns:block.columns,
         embed_marker:embedMarker,
-        note:`Place ${embedMarker} on its own line in your reply right where this card grid belongs.`,
+        note:`Place ${embedMarker} on its own line in your reply.`,
         blocks:[block]
       };
     }
@@ -327,8 +254,9 @@ export function registerRichVisualCapabilities(registry){
 
   registry.register({
     name:'action_card_create',
-    description:'Create an interactive hero exploration/action card with atmospheric artwork, topic headline, metadata pill tags (e.g. duration, difficulty, theme), a primary CTA button (clicking sends its prompt in chat), and an optional secondary action button. Ideal for proposing a concrete next exploration, learning session, or exercise at the end of a plan.',
+    description:'Create an interactive action/exploration hero card with artwork (cosmos/aurora/horizon/ocean/forest/ember/none), tags, and primary/secondary CTA buttons. Put embed_marker on its own line.',
     category:'visualization',
+    parallelSafe:true,
     keywords:['探索卡片','行动卡片','开启探索','主题推荐','交互卡片','action card','hero card','exploration'],
     alwaysAvailable:true,
     parameters:{
@@ -337,28 +265,12 @@ export function registerRichVisualCapabilities(registry){
         eyebrow:{type:'string',maxLength:60},
         title:{type:'string',minLength:1,maxLength:120},
         description:{type:'string',maxLength:280},
-        artwork:{type:'string',enum:[...ACTION_CARD_ARTWORKS]},
+        artwork:{type:'string',maxLength:32},
         source_badge:{type:'string',maxLength:36},
         image_asset_id:{type:'string',minLength:36,maxLength:36},
         tags:{type:'array',maxItems:4,items:{type:'string',minLength:1,maxLength:24}},
-        primary_action:{
-          type:'object',
-          properties:{
-            label:{type:'string',minLength:1,maxLength:40},
-            prompt:{type:'string',minLength:1,maxLength:400}
-          },
-          required:['label','prompt'],
-          additionalProperties:false
-        },
-        secondary_action:{
-          type:'object',
-          properties:{
-            label:{type:'string',minLength:1,maxLength:40},
-            prompt:{type:'string',minLength:1,maxLength:400}
-          },
-          required:['label','prompt'],
-          additionalProperties:false
-        }
+        primary_action:{type:'object',properties:{label:{type:'string',minLength:1,maxLength:40},prompt:{type:'string',minLength:1,maxLength:400}},required:['label','prompt'],additionalProperties:false},
+        secondary_action:{type:'object',properties:{label:{type:'string',minLength:1,maxLength:40},prompt:{type:'string',minLength:1,maxLength:400}},required:['label','prompt'],additionalProperties:false}
       },
       required:['title','primary_action'],
       additionalProperties:false
@@ -372,7 +284,7 @@ export function registerRichVisualCapabilities(registry){
         block_type:block.type,
         artwork:block.artwork,
         embed_marker:embedMarker,
-        note:`Place ${embedMarker} on its own line where this interactive card belongs (usually at the end of the reply).`,
+        note:`Place ${embedMarker} on its own line in your reply.`,
         blocks:[block]
       };
     }

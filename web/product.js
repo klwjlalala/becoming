@@ -12,7 +12,7 @@ import {
   shakeX,
   toast,
   confirmDialog
-} from '/motion.js';
+} from '/motion.js?v=20261223-2';
 
 const $ = id => document.getElementById(id);
 const stage = $('product-stage');
@@ -625,6 +625,9 @@ async function loadFutureOverview({ silent = false } = {}) {
     }
     if (!silent && $('goal-list')) {
       $('goal-list').innerHTML = errorMarkup(error.message, 'retry-goals');
+    }
+    if (!silent && $('life-compass')) {
+      $('life-compass').innerHTML = errorMarkup(error.message, 'retry-goals');
     }
   }
 }
@@ -1607,8 +1610,9 @@ function editGoalItem(id) {
   const dialog = $('record-edit-dialog'), form = $('record-edit-form'), input = $('record-edit-text');
   input.maxLength = 2000;
   input.value = item.text;
+  input.dataset.initialValue = item.text;
   dialog.querySelector('h2').textContent = item.id === goal.id ? '编辑目标标题' : '编辑记录';
-  openDialog(dialog);
+  openDialog(dialog, { checkDirty: () => input.value !== (input.dataset.initialValue ?? '') });
   input.focus();
   form.onsubmit = async event => {
     event.preventDefault();
@@ -1618,7 +1622,8 @@ function editGoalItem(id) {
     submit.disabled = true;
     try {
       await updateGoalItem(id, { text });
-      await closeDialog(dialog);
+      input.dataset.initialValue = input.value;
+      await closeDialog(dialog, { checkDirty: () => false });
     } catch (error) {
       toast(error.message, { tone: 'error' });
     } finally {
@@ -3249,9 +3254,11 @@ function renderPastTimelineView() {
   enhanceDetails($('guided-review-details'));
 
   $('past-analysis-form').addEventListener('submit', analyzePast);
+  let pastSearchTimer = 0;
   $('past-search-input').addEventListener('input', event => {
     state.pastSearch = event.target.value;
-    renderTimeline(state.pastFilter);
+    clearTimeout(pastSearchTimer);
+    pastSearchTimer = setTimeout(() => renderTimeline(state.pastFilter), 160);
   });
   $('past-include-memory').addEventListener('change', event => {
     state.reviewIncludeMemory = event.target.checked;
@@ -3268,6 +3275,8 @@ async function loadPastData() {
     void loadReviewSnapshot(state.reviewDays || 7);
   } catch (error) {
     if ($('past-timeline')) $('past-timeline').innerHTML = errorMarkup(error.message, 'retry-past');
+    if ($('guided-review-summary')) $('guided-review-summary').textContent = '记录加载失败，请重试。';
+    if ($('guided-review-sources-list')) $('guided-review-sources-list').innerHTML = '';
   }
 }
 
@@ -3442,9 +3451,10 @@ async function claimAction(button, action) {
   }
   const dialog = $('record-edit-dialog'), form = $('record-edit-form'), input = $('record-edit-text');
   input.value = claim.content;
+  input.dataset.initialValue = claim.content;
   input.maxLength = 500;
   dialog.querySelector('h2').textContent = '修订个人理解';
-  openDialog(dialog);
+  openDialog(dialog, { checkDirty: () => input.value !== (input.dataset.initialValue ?? '') });
   input.focus();
   form.onsubmit = async event => {
     event.preventDefault();
@@ -3453,7 +3463,10 @@ async function claimAction(button, action) {
     const submit = form.querySelector('[type=submit]');
     submit.disabled = true;
     try {
-      if (await reviewClaim(claim, 'revise', content)) await closeDialog(dialog);
+      if (await reviewClaim(claim, 'revise', content)) {
+        input.dataset.initialValue = input.value;
+        await closeDialog(dialog, { checkDirty: () => false });
+      }
     } finally {
       submit.disabled = false;
     }
@@ -3470,8 +3483,9 @@ function findNextActionById(id) {
     || null;
 }
 
-async function patchNextActionGlobal(id, patch, { undoPatch = null, message = '已更新' } = {}) {
+async function patchNextActionGlobal(id, patch, { undoPatch = null, message = '已更新', checkbox = null, row = null, prevChecked = null } = {}) {
   const numId = Number(id);
+  if (checkbox) checkbox.disabled = true;
   try {
     await api('/api/goals/items/' + numId, { method: 'PATCH', body: json(patch) });
     if (state.section === 'future') await loadFutureOverview({ silent: true });
@@ -3486,7 +3500,11 @@ async function patchNextActionGlobal(id, patch, { undoPatch = null, message = '�
       toast(message);
     }
   } catch (error) {
+    if (checkbox && prevChecked !== null) checkbox.checked = prevChecked;
+    if (row && prevChecked !== null) row.classList.toggle('is-done', prevChecked);
     toast(error.message, { tone: 'error' });
+  } finally {
+    if (checkbox && checkbox.isConnected) checkbox.disabled = false;
   }
 }
 
@@ -3966,7 +3984,10 @@ stage.addEventListener('change', event => {
     if (row) row.classList.toggle('is-done', checked);
     void patchNextActionGlobal(id, { status: checked ? 'done' : 'pending' }, {
       undoPatch: { status: checked ? 'pending' : 'done' },
-      message: checked ? '已完成这一步' : '已恢复待办'
+      message: checked ? '已完成这一步' : '已恢复待办',
+      checkbox: target,
+      row,
+      prevChecked: !checked
     });
   } else if (target.id === 'practice-sound') {
     localStorage.setItem('becoming-practice-sound', target.checked ? 'on' : 'off');
@@ -4070,71 +4091,80 @@ window.addEventListener('becoming:learning-updated', event => {
   }
 });
 
+let collectReplyBusy = false;
 window.addEventListener('becoming:collect-reply', async event => {
+  if (collectReplyBusy) return;
   const { type, text, scene } = event.detail || {};
   const goal = state.selectedGoal, learning = state.selectedLearning;
   if (typeof text !== 'string' || !text.trim()) return;
   if (!((['action', 'reflection'].includes(type) && goal && scene === 'goal:' + goal.id) || (type === 'notes' && learning && scene === 'learning:' + learning.id))) return;
 
+  collectReplyBusy = true;
   let initialText = text;
-  if (type === 'notes') {
-    // Try AI merge-notes preview if available, else append
-    try {
-      const merged = await api(`/api/learning/${encodeURIComponent(learning.id)}/merge-notes`, {
-        method: 'POST',
-        body: json({ excerpt: text })
-      });
-      if (merged?.merged_notes) initialText = merged.merged_notes;
-    } catch {}
-  }
-
-  const dialog = $('record-edit-dialog'), form = $('record-edit-form'), input = $('record-edit-text'), heading = dialog.querySelector('h2');
-  heading.textContent = type === 'action' ? '采纳为下一步' : type === 'reflection' ? '收入过程记录' : '合并进学习笔记';
-  input.maxLength = type === 'notes' ? 4000 : 2000;
-  input.value = initialText;
-  openDialog(dialog);
-  input.focus();
-
-  form.onsubmit = async e => {
-    e.preventDefault();
-    const content = input.value.trim();
-    const submit = form.querySelector('[type=submit]');
-    if (!content || content.length > input.maxLength) {
-      toast('请先选择适当长度的内容', { tone: 'error' });
-      return;
-    }
-    submit.disabled = true;
-    try {
-      if (type === 'notes') {
-        const learningForm = stage.querySelector('.learning-update-form');
-        if (!learningForm || learningForm.dataset.id !== learning.id) throw Error('学习工作台已变化');
-        const previous = learningForm.elements.notes.value;
-        const isMergedFull = (initialText !== text) || (Boolean(previous.trim()) && content.includes(previous.trim()));
-        const combined = isMergedFull ? content : [previous, content].filter(Boolean).join('\n\n');
-        if (combined.length > 4000) throw Error('笔记总长度超过 4000 字，请缩短收录内容');
-        learningForm.elements.notes.value = combined;
-        if (!(await saveLearning(learningForm))) {
-          learningForm.elements.notes.value = previous;
-          return;
-        }
-      } else {
-        const { record } = await api('/api/goals/' + goal.id + '/' + (type === 'action' ? 'actions' : 'reflections'), {
+  try {
+    if (type === 'notes') {
+      toast('正在整理合并进笔记…', { duration: 2200 });
+      try {
+        const merged = await api(`/api/learning/${encodeURIComponent(learning.id)}/merge-notes`, {
           method: 'POST',
-          body: json({ text: content })
+          body: json({ excerpt: text })
         });
-        if (state.selectedGoal?.id === goal.id) {
-          state.selectedGoal.items.push(record);
-          await renderGoalDetail(goal.id);
-        }
-      }
-      await closeDialog(dialog);
-      toast('已收录', { tone: 'success' });
-    } catch (error) {
-      toast(error.message, { tone: 'error' });
-    } finally {
-      submit.disabled = false;
+        if (merged?.merged_notes) initialText = merged.merged_notes;
+      } catch {}
     }
-  };
+
+    const dialog = $('record-edit-dialog'), form = $('record-edit-form'), input = $('record-edit-text'), heading = dialog.querySelector('h2');
+    heading.textContent = type === 'action' ? '采纳为下一步' : type === 'reflection' ? '收入过程记录' : '合并进学习笔记';
+    input.maxLength = type === 'notes' ? 4000 : 2000;
+    input.value = initialText;
+    input.dataset.initialValue = initialText;
+    openDialog(dialog, { checkDirty: () => input.value !== (input.dataset.initialValue ?? '') });
+    input.focus();
+
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const content = input.value.trim();
+      const submit = form.querySelector('[type=submit]');
+      if (!content || content.length > input.maxLength) {
+        toast('请先选择适当长度的内容', { tone: 'error' });
+        return;
+      }
+      submit.disabled = true;
+      try {
+        if (type === 'notes') {
+          const learningForm = stage.querySelector('.learning-update-form');
+          if (!learningForm || learningForm.dataset.id !== learning.id) throw Error('学习工作台已变化');
+          const previous = learningForm.elements.notes.value;
+          const isMergedFull = (initialText !== text) || (Boolean(previous.trim()) && content.includes(previous.trim()));
+          const combined = isMergedFull ? content : [previous, content].filter(Boolean).join('\n\n');
+          if (combined.length > 4000) throw Error('笔记总长度超过 4000 字，请缩短收录内容');
+          learningForm.elements.notes.value = combined;
+          if (!(await saveLearning(learningForm))) {
+            learningForm.elements.notes.value = previous;
+            return;
+          }
+        } else {
+          const { record } = await api('/api/goals/' + goal.id + '/' + (type === 'action' ? 'actions' : 'reflections'), {
+            method: 'POST',
+            body: json({ text: content })
+          });
+          if (state.selectedGoal?.id === goal.id) {
+            state.selectedGoal.items.push(record);
+            await renderGoalDetail(goal.id);
+          }
+        }
+        input.dataset.initialValue = input.value;
+        await closeDialog(dialog, { checkDirty: () => false });
+        toast('已收录', { tone: 'success' });
+      } catch (error) {
+        toast(error.message, { tone: 'error' });
+      } finally {
+        submit.disabled = false;
+      }
+    };
+  } finally {
+    collectReplyBusy = false;
+  }
 });
 
 /* ---------- Bootstrap ---------- */

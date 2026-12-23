@@ -25,35 +25,89 @@ function decodeEntities(text) {
 
 function stripTags(html) {
   const unwrapped = String(html || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
-  return decodeEntities(unwrapped)
-    .replace(/<[^>]+>/g, ' ')
+  // Strip HTML tags first, then decode entities; if entities encoded tags (e.g. RSS &lt;b&gt;), strip recognized HTML tags after decoding without eating "a < b and c > d".
+  const step1 = unwrapped.replace(/<[^>]+>/g, ' ');
+  return decodeEntities(step1)
+    .replace(/<\/?[a-z][a-z0-9-]*(?:\s+[^>]*)?>/gi, ' ')
     .replace(/[ \t\r\f\v]+/g, ' ')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 
+function parseIpv6Hextets(ip) {
+  const raw = String(ip || '').toLowerCase().split('%')[0];
+  let work = raw;
+  const lastColon = work.lastIndexOf(':');
+  if (lastColon !== -1 && work.slice(lastColon + 1).includes('.')) {
+    const v4 = work.slice(lastColon + 1).split('.').map(Number);
+    if (v4.length !== 4 || v4.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+    const hi = ((v4[0] << 8) | v4[1]).toString(16);
+    const lo = ((v4[2] << 8) | v4[3]).toString(16);
+    work = work.slice(0, lastColon + 1) + hi + ':' + lo;
+  }
+  const halves = work.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const missing = 8 - (left.length + right.length);
+  if ((halves.length === 1 && missing !== 0) || missing < 0) return null;
+  const full = halves.length === 2 ? [...left, ...Array(missing).fill('0'), ...right] : left;
+  if (full.length !== 8) return null;
+  const hextets = full.map(part => Number.parseInt(part, 16));
+  if (hextets.some(n => !Number.isInteger(n) || n < 0 || n > 0xffff)) return null;
+  return hextets;
+}
+
 export function isPrivateIp(ip) {
-  const version = isIP(ip);
+  const clean = String(ip || '').replace(/^\[|\]$/g, '').split('%')[0];
+  const version = isIP(clean);
   if (version === 4) {
-    const parts = ip.split('.').map(Number);
-    const [a, b] = parts;
+    const parts = clean.split('.').map(Number);
+    const [a, b, c] = parts;
     if (a === 0 || a === 10 || a === 127) return true;
     if (a === 100 && b >= 64 && b <= 127) return true;
     if (a === 169 && b === 254) return true;
     if (a === 172 && b >= 16 && b <= 31) return true;
     if (a === 192 && b === 168) return true;
-    if (a === 192 && b === 0 && (parts[2] === 0 || parts[2] === 2)) return true;
+    if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+    if (a === 198 && (b === 18 || b === 19)) return true;
+    if (a === 198 && b === 51 && c === 100) return true;
+    if (a === 203 && b === 0 && c === 113) return true;
     if (a >= 224) return true;
     return false;
   }
   if (version === 6) {
-    const low = ip.toLowerCase();
-    if (low === '::' || low === '::1') return true;
-    if (low.startsWith('fc') || low.startsWith('fd')) return true;
-    if (/^fe[89ab]/i.test(low)) return true;
-    if (low.startsWith('ff')) return true;
-    const mapped = low.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-    if (mapped) return isPrivateIp(mapped[1]);
+    const h = parseIpv6Hextets(clean);
+    if (!h) return true;
+    // Unspecified ::/128 and loopback ::1/128
+    if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0 && h[6] === 0 && (h[7] === 0 || h[7] === 1)) return true;
+    // IPv4-mapped ::ffff:0:0/96, IPv4-compatible ::/96, and SIIT IPv4-translated ::ffff:0:0:0/96
+    if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && ((h[4] === 0 && (h[5] === 0xffff || h[5] === 0)) || (h[4] === 0xffff && h[5] === 0))) {
+      const v4 = `${(h[6] >> 8) & 0xff}.${h[6] & 0xff}.${(h[7] >> 8) & 0xff}.${h[7] & 0xff}`;
+      return isPrivateIp(v4);
+    }
+    // NAT64 well-known 64:ff9b::/96 and local-use 64:ff9b:1::/48
+    if (h[0] === 0x0064 && h[1] === 0xff9b) {
+      if (h[2] === 0x0001) return true;
+      if (h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0) {
+        const v4 = `${(h[6] >> 8) & 0xff}.${h[6] & 0xff}.${(h[7] >> 8) & 0xff}.${h[7] & 0xff}`;
+        return isPrivateIp(v4);
+      }
+    }
+    // 6to4 2002::/16 (embeds IPv4 in h[1]..h[2])
+    if (h[0] === 0x2002) {
+      const v4 = `${(h[1] >> 8) & 0xff}.${h[1] & 0xff}.${(h[2] >> 8) & 0xff}.${h[2] & 0xff}`;
+      if (isPrivateIp(v4)) return true;
+    }
+    // Unique local fc00::/7
+    if ((h[0] & 0xfe00) === 0xfc00) return true;
+    // Link-local fe80::/10 and deprecated site-local fec0::/10
+    if ((h[0] & 0xffc0) === 0xfe80 || (h[0] & 0xffc0) === 0xfec0) return true;
+    // Multicast ff00::/8
+    if ((h[0] & 0xff00) === 0xff00) return true;
+    // Discard-only 100::/64 and documentation 2001:db8::/32
+    if (h[0] === 0x0100 && h[1] === 0 && h[2] === 0 && h[3] === 0) return true;
+    if (h[0] === 0x2001 && h[1] === 0x0db8) return true;
     return false;
   }
   return true;
@@ -119,10 +173,19 @@ export function extractReadablePage(html, maxChars = 8000) {
   const raw = String(html || '');
   const titleMatch = raw.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
   const title = titleMatch ? stripTags(titleMatch[1]).slice(0, 200) : '';
-  const cleaned = raw
+  const mainMatch = raw.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i);
+  const articleMatches = raw.match(/<article\b[^>]*>[\s\S]*?<\/article>/gi);
+  const singleArticle = articleMatches && articleMatches.length === 1 ? articleMatches[0] : '';
+  const source = mainMatch && mainMatch[1].length >= 160
+    ? mainMatch[1]
+    : (singleArticle.length >= 160 ? singleArticle : raw);
+  const cleaned = source
+    .replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
     .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, ' ')
+    .replace(/<template\b[^>]*>[\s\S]*?<\/template>/gi, ' ')
+    .replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe>/gi, ' ')
     .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, ' ')
     .replace(/<(?:nav|header|footer|aside|form)\b[^>]*>[\s\S]*?<\/(?:nav|header|footer|aside|form)>/gi, ' ')
     .replace(/<(?:br|hr)\b[^>]*\/?>/gi, '\n')
@@ -194,7 +257,14 @@ export async function performWebSearch(query, {maxResults = 6, signal = null, fe
   if (!res.ok) throw Error('Web search upstream HTTP ' + res.status);
   const xml = await res.text();
   const results = parseBingRss(xml, limit);
-  return {query: cleanQuery, provider: 'bing_rss', count: results.length, results};
+  const looksBlocked = !results.length && /<html\b|captcha|challenge/i.test(xml) && !/<rss\b/i.test(xml);
+  return {
+    query: cleanQuery,
+    provider: 'bing_rss',
+    count: results.length,
+    results,
+    ...(looksBlocked ? {note: 'Search endpoint returned non-RSS/anti-bot page; configure BECOMING_SEARCH_PROVIDER (tavily/brave) for reliable web search.'} : {})
+  };
 }
 
 export async function performWebFetch(rawUrl, {maxChars = 8000, signal = null, fetchImpl = fetch, lookupImpl = dnsLookup} = {}) {
@@ -212,6 +282,7 @@ export async function performWebFetch(rawUrl, {maxChars = 8000, signal = null, f
       signal: combined
     });
     if (res.status >= 300 && res.status < 400) {
+      try { await res.body?.cancel(); } catch {}
       const location = res.headers.get('location');
       if (!location) throw Error('Redirect without location');
       const nextUrl = new URL(location, currentUrl).toString();
@@ -221,18 +292,26 @@ export async function performWebFetch(rawUrl, {maxChars = 8000, signal = null, f
     break;
   }
   if (!res) throw Error('Failed to fetch URL');
-  if (res.status >= 300 && res.status < 400) throw Error('Too many redirects');
-  if (!res.ok) throw Error('Fetch HTTP ' + res.status);
+  if (res.status >= 300 && res.status < 400) { try { await res.body?.cancel(); } catch {} throw Error('Too many redirects'); }
+  if (!res.ok) { try { await res.body?.cancel(); } catch {} throw Error('Fetch HTTP ' + res.status); }
 
   const contentType = (res.headers.get('content-type') || '').toLowerCase();
   if (contentType && !/(?:text\/|application\/json|application\/xml|application\/xhtml\+xml)/.test(contentType)) {
+    try { await res.body?.cancel(); } catch {}
     throw Error('Unsupported content type: ' + contentType.split(';')[0]);
+  }
+
+  const charsetMatch = contentType.match(/charset\s*=\s*["']?([a-z0-9._-]+)["']?/i);
+  let decoder;
+  try {
+    decoder = new TextDecoder(charsetMatch ? charsetMatch[1] : 'utf-8');
+  } catch {
+    decoder = new TextDecoder('utf-8');
   }
 
   let rawText = '';
   if (res.body && typeof res.body.getReader === 'function') {
     const reader = res.body.getReader();
-    const decoder = new TextDecoder();
     let totalBytes = 0;
     try {
       while (totalBytes < MAX_FETCH_BYTES) {
@@ -276,23 +355,29 @@ export async function performWebFetch(rawUrl, {maxChars = 8000, signal = null, f
 
 /* Safe recursive-descent math & finance evaluator (no eval/Function) */
 const MATH_CONSTANTS = Object.freeze({pi: Math.PI, e: Math.E});
+const requireArity = (name, args, min, max = min) => {
+  if (args.length < min || args.length > max) {
+    throw Error(`${name} requires ${min === max ? min : `${min}..${max}`} argument(s)`);
+  }
+};
 const MATH_FUNCTIONS = Object.freeze({
-  sqrt: ([x]) => Math.sqrt(x),
-  abs: ([x]) => Math.abs(x),
-  floor: ([x]) => Math.floor(x),
-  ceil: ([x]) => Math.ceil(x),
-  round: ([x, digits = 0]) => {
-    const d = Math.max(0, Math.min(10, Math.trunc(digits)));
+  sqrt: args => { requireArity('sqrt', args, 1); return Math.sqrt(args[0]); },
+  abs: args => { requireArity('abs', args, 1); return Math.abs(args[0]); },
+  floor: args => { requireArity('floor', args, 1); return Math.floor(args[0]); },
+  ceil: args => { requireArity('ceil', args, 1); return Math.ceil(args[0]); },
+  round: args => {
+    requireArity('round', args, 1, 2);
+    const d = Math.max(0, Math.min(10, Math.trunc(args[1] ?? 0)));
     const factor = 10 ** d;
-    return Math.round(x * factor) / factor;
+    return Math.round(args[0] * factor) / factor;
   },
-  log: ([x]) => Math.log(x),
-  log10: ([x]) => Math.log10(x),
-  exp: ([x]) => Math.exp(x),
-  pow: ([a, b]) => Math.pow(a, b),
-  sin: ([x]) => Math.sin(x),
-  cos: ([x]) => Math.cos(x),
-  tan: ([x]) => Math.tan(x),
+  log: args => { requireArity('log', args, 1); return Math.log(args[0]); },
+  log10: args => { requireArity('log10', args, 1); return Math.log10(args[0]); },
+  exp: args => { requireArity('exp', args, 1); return Math.exp(args[0]); },
+  pow: args => { requireArity('pow', args, 2); return Math.pow(args[0], args[1]); },
+  sin: args => { requireArity('sin', args, 1); return Math.sin(args[0]); },
+  cos: args => { requireArity('cos', args, 1); return Math.cos(args[0]); },
+  tan: args => { requireArity('tan', args, 1); return Math.tan(args[0]); },
   min: args => { if (!args.length) throw Error('min requires arguments'); return Math.min(...args); },
   max: args => { if (!args.length) throw Error('max requires arguments'); return Math.max(...args); },
   sum: args => args.reduce((a, b) => a + b, 0),
@@ -304,12 +389,15 @@ const MATH_FUNCTIONS = Object.freeze({
     const mid = Math.floor(sorted.length / 2);
     return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
   },
-  compound: ([principal, rate, periods]) => {
-    if (principal === undefined || rate === undefined || periods === undefined) throw Error('compound requires (principal, rate, periods)');
+  compound: args => {
+    requireArity('compound', args, 3);
+    const [principal, rate, periods] = args;
     return principal * Math.pow(1 + rate, periods);
   },
-  pmt: ([rate, nper, pv]) => {
-    if (rate === undefined || nper === undefined || pv === undefined || nper <= 0) throw Error('pmt requires (rate, nper, pv)');
+  pmt: args => {
+    requireArity('pmt', args, 3);
+    const [rate, nper, pv] = args;
+    if (nper <= 0) throw Error('pmt requires (rate, nper > 0, pv)');
     if (rate === 0) return pv / nper;
     return (pv * rate) / (1 - Math.pow(1 + rate, -nper));
   }
@@ -343,6 +431,11 @@ function tokenizeMath(expr) {
       i = j;
       continue;
     }
+    if (ch === '*' && expr[i + 1] === '*') {
+      tokens.push({type: 'op', value: '^'});
+      i += 2;
+      continue;
+    }
     if ('+-*/%^(),'.includes(ch)) {
       tokens.push({type: 'op', value: ch});
       i++;
@@ -367,7 +460,7 @@ export function evaluateMathExpression(expression) {
   if (!tokens.length) throw Error('Empty expression');
   let pos = 0;
   let depth = 0;
-  const peek = () => tokens[pos] || null;
+  const peek = (offset = 0) => tokens[pos + offset] || null;
   const consume = () => tokens[pos++];
 
   function parseExpression() {
@@ -383,24 +476,14 @@ export function evaluateMathExpression(expression) {
   }
 
   function parseTerm() {
-    let left = parsePower();
+    let left = parseUnary();
     while (peek()?.type === 'op' && ['*', '/', '%'].includes(peek().value)) {
       const op = consume().value;
-      const right = parsePower();
+      const right = parseUnary();
       if ((op === '/' || op === '%') && right === 0) throw Error('Division by zero');
       left = op === '*' ? left * right : op === '/' ? left / right : left % right;
     }
     return left;
-  }
-
-  function parsePower() {
-    let base = parseUnary();
-    if (peek()?.type === 'op' && peek().value === '^') {
-      consume();
-      const exponent = parsePower();
-      base = Math.pow(base, exponent);
-    }
-    return base;
   }
 
   function parseUnary() {
@@ -409,7 +492,30 @@ export function evaluateMathExpression(expression) {
       const val = parseUnary();
       return op === '-' ? -val : val;
     }
-    return parsePrimary();
+    return parsePower();
+  }
+
+  function parsePower() {
+    let base = parsePostfix();
+    if (peek()?.type === 'op' && peek().value === '^') {
+      consume();
+      const exponent = parseUnary();
+      base = Math.pow(base, exponent);
+    }
+    return base;
+  }
+
+  function parsePostfix() {
+    let val = parsePrimary();
+    // Support percentage suffix (e.g. 5% -> 0.05) when '%' is not followed by an operand (otherwise '%' is binary modulo).
+    while (peek()?.type === 'op' && peek().value === '%') {
+      const after = peek(1);
+      const startsOperand = after && (after.type === 'num' || after.type === 'id' || (after.type === 'op' && after.value === '('));
+      if (startsOperand) break;
+      consume();
+      val /= 100;
+    }
+    return val;
   }
 
   function parsePrimary() {
@@ -430,8 +536,8 @@ export function evaluateMathExpression(expression) {
       consume();
       if (peek()?.type === 'op' && peek().value === '(') {
         consume();
+        if (!Object.hasOwn(MATH_FUNCTIONS, tok.value)) throw Error('Unknown function: ' + tok.value);
         const fn = MATH_FUNCTIONS[tok.value];
-        if (!fn) throw Error('Unknown function: ' + tok.value);
         const args = [];
         if (!(peek()?.type === 'op' && peek().value === ')')) {
           while (true) {
@@ -453,7 +559,7 @@ export function evaluateMathExpression(expression) {
   const value = parseExpression();
   if (pos !== tokens.length) throw Error('Unexpected trailing token: ' + tokens[pos].value);
   if (!Number.isFinite(value)) throw Error('Result is not a finite number');
-  const rounded = Number(value.toPrecision(12));
+  const rounded = Number.isSafeInteger(value) ? value : Number(value.toPrecision(12));
   return {
     expression: expression.trim(),
     value: rounded,
@@ -466,15 +572,16 @@ export function registerResearchCapabilities(registry, {fetchImpl = fetch, looku
 
   registry.register({
     name: 'web_search',
-    description: 'Search the live web for up-to-date facts, product benchmarks, documentation, news, or reference cases. Use whenever current or external information would make your answer materially more accurate and grounded.',
+    description: 'Search the live web for up-to-date facts, docs, news, or benchmarks.',
     category: 'research',
+    parallelSafe: true,
     keywords: ['搜索', '联网', '查资料', '最新', '调研', '竞品', 'web', 'search', 'lookup', 'news'],
     alwaysAvailable: true,
     parameters: {
       type: 'object',
       properties: {
-        query: {type: 'string', minLength: 1, maxLength: 300, description: 'Focused search keywords.'},
-        max_results: {type: 'integer', minimum: 1, maximum: 10, description: 'Maximum results to return (default 6).'}
+        query: {type: 'string', minLength: 1, maxLength: 300},
+        max_results: {type: 'integer', minimum: 1, maximum: 10}
       },
       required: ['query'],
       additionalProperties: false
@@ -489,15 +596,16 @@ export function registerResearchCapabilities(registry, {fetchImpl = fetch, looku
 
   registry.register({
     name: 'web_fetch',
-    description: 'Fetch and extract clean readable text from a public HTTP/HTTPS web page. Use to read articles shared by the user or inspect promising URLs returned by web_search.',
+    description: 'Fetch readable text from a public HTTP/HTTPS web page.',
     category: 'research',
+    parallelSafe: true,
     keywords: ['读取网页', '打开链接', '抓取', '文章', 'url', 'fetch', 'webpage', 'browse'],
     alwaysAvailable: true,
     parameters: {
       type: 'object',
       properties: {
-        url: {type: 'string', minLength: 8, maxLength: 2000, description: 'Public http:// or https:// URL to read.'},
-        max_chars: {type: 'integer', minimum: 500, maximum: 12000, description: 'Maximum readable characters to extract (default 8000).'}
+        url: {type: 'string', minLength: 8, maxLength: 2000},
+        max_chars: {type: 'integer', minimum: 500, maximum: 12000}
       },
       required: ['url'],
       additionalProperties: false
@@ -512,14 +620,15 @@ export function registerResearchCapabilities(registry, {fetchImpl = fetch, looku
 
   registry.register({
     name: 'calculate',
-    description: 'Evaluate mathematical, statistical, or financial expressions accurately (supports + - * / % ^, sqrt, round, log, pow, sum, avg, median, compound(principal, rate, periods), pmt(rate, nper, pv)). Use whenever exact numbers, percentages, budgets, or timelines matter.',
+    description: 'Evaluate math/stats/finance expressions (+ - * / % ^ **, sqrt, round, log, pow, sum, avg, median, compound(p,r,n), pmt(r,n,pv)).',
     category: 'research',
+    parallelSafe: true,
     keywords: ['计算', '算术', '复利', '房贷', '统计', '预算', 'math', 'calculate', 'finance'],
     alwaysAvailable: true,
     parameters: {
       type: 'object',
       properties: {
-        expression: {type: 'string', minLength: 1, maxLength: 400, description: 'Mathematical expression, e.g. "compound(100000, 0.05, 10)" or "(4200 - 1850) / 4200 * 100".'}
+        expression: {type: 'string', minLength: 1, maxLength: 400}
       },
       required: ['expression'],
       additionalProperties: false

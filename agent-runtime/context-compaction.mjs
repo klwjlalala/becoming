@@ -8,8 +8,45 @@ const COMPACT_SYSTEM_PROMPT = `你是对话脉络整理器。请把较早的对�
    - 仍在推进或待续的问题
 3. 控制在 800 字以内，使用简洁条目，去掉寒暄和重复废话。`;
 
+function truncateHeadTail(text, headChars, tailChars) {
+  const s = String(text || '');
+  if (s.length <= headChars + tailChars + 12) return s;
+  return s.slice(0, headChars).trimEnd() + '\n…（中间省略）…\n' + s.slice(-tailChars).trimStart();
+}
+
+function summarizeBlocksForContext(blocksJson) {
+  if (!blocksJson) return '';
+  let blocks;
+  try {
+    blocks = typeof blocksJson === 'string' ? JSON.parse(blocksJson) : blocksJson;
+  } catch {
+    return '';
+  }
+  if (!Array.isArray(blocks) || !blocks.length) return '';
+  const parts = [];
+  for (const b of blocks) {
+    if (!b || typeof b !== 'object') continue;
+    if (b.type === 'concept_diagram') {
+      const items = (b.layers || b.steps || b.points || []).map(x => x?.label).filter(Boolean).slice(0, 6).join('、');
+      parts.push(`概念图「${b.title || b.diagram_type}」(${items})`);
+    } else if (b.type === 'card_grid') {
+      const items = (b.cards || []).map(c => c?.title).filter(Boolean).slice(0, 6).join('、');
+      parts.push(`卡片组(${items})`);
+    } else if (b.type === 'action_card') {
+      parts.push(`行动卡「${b.title || ''}」`);
+    } else if (b.type === 'chart') {
+      parts.push(`图表「${b.title || b.chartType}」`);
+    } else if (b.type === 'diagram') {
+      parts.push(`关系图「${b.title || ''}」`);
+    } else if (b.type === 'archive_suggestion') {
+      parts.push(`归档建议「${b.title || ''}」`);
+    }
+  }
+  return parts.length ? '\n[附带视觉块：' + parts.join('；').slice(0, 260) + ']' : '';
+}
+
 export class ConversationCompactor {
-  constructor(store, model, {keepRecent = 16, minBatch = 4, maxBatch = 24} = {}) {
+  constructor(store, model, {keepRecent = 16, minBatch = 4, maxBatch = 24, utilityModel = null} = {}) {
     if (!store?.db) throw Error('Store with SQLite db is required');
     if (!model || typeof model.complete !== 'function') throw Error('Model with complete() is required');
     this.store = store;
@@ -18,6 +55,7 @@ export class ConversationCompactor {
     this.keepRecent = keepRecent;
     this.minBatch = minBatch;
     this.maxBatch = maxBatch;
+    this.utilityModel = utilityModel;
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS conversation_summaries(
         conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
@@ -49,7 +87,7 @@ export class ConversationCompactor {
       : (keep === 0 ? Number.MAX_SAFE_INTEGER : 0);
     if (cutoffRowid <= afterRowid) return {existing, turns: []};
     const rows = this.db
-      .prepare('SELECT rowid, id, user, assistant, created_at FROM turns WHERE conversation_id=? AND rowid>? AND rowid<? ORDER BY rowid ASC LIMIT ?')
+      .prepare('SELECT rowid, id, user, assistant, assistant_blocks, created_at FROM turns WHERE conversation_id=? AND rowid>? AND rowid<? ORDER BY rowid ASC LIMIT ?')
       .all(conversationId, afterRowid, cutoffRowid, this.maxBatch);
     return {existing, turns: rows};
   }
@@ -64,9 +102,10 @@ export class ConversationCompactor {
     if (!turns.length) return {status: 'noop', summary: existing};
     if (!force && turns.length < this.minBatch) return {status: 'deferred', pending: turns.length, summary: existing};
 
+    const instructionSourceIds = new Set(this.store.instructionSourceIds?.(conversationId) || []);
     const transcript = turns.map((turn, idx) => {
-      const userText = String(turn.user || '').slice(0, 1200);
-      const assistantText = String(turn.assistant || '').slice(0, 1600);
+      const userText = instructionSourceIds.has(turn.id) ? '（已设为本会话系统指令）' : truncateHeadTail(turn.user, 800, 400);
+      const assistantText = truncateHeadTail(turn.assistant, 1000, 600) + summarizeBlocksForContext(turn.assistant_blocks);
       return `[第 ${idx + 1} 轮]\n用户：${userText}\n助手：${assistantText}`;
     }).join('\n\n');
 
@@ -79,24 +118,32 @@ export class ConversationCompactor {
         {role: 'system', content: COMPACT_SYSTEM_PROMPT},
         {role: 'user', content: userPrompt}
       ],
-      {signal}
+      {signal, reasoningEffort: 'low', ...(this.utilityModel ? {model: this.utilityModel} : {})}
     );
     const summary = String(raw || '').trim().slice(0, 3800);
     if (!summary) throw Error('Compaction model returned empty summary');
 
-    const lastRowid = turns[turns.length - 1].rowid;
+    const lastTurn = turns[turns.length - 1];
+    const lastRowid = lastTurn.rowid;
     const coveredTurns = (existing?.covered_turns ?? 0) + turns.length;
     const now = new Date().toISOString();
 
-    this.db.prepare(`
-      INSERT INTO conversation_summaries(conversation_id, summary, covered_turns, last_turn_rowid, updated_at)
-      VALUES(?,?,?,?,?)
-      ON CONFLICT(conversation_id) DO UPDATE SET
-        summary=excluded.summary,
-        covered_turns=excluded.covered_turns,
-        last_turn_rowid=excluded.last_turn_rowid,
-        updated_at=excluded.updated_at
-    `).run(conversationId, summary, coveredTurns, lastRowid, now);
+    const committed = this.store.transaction(() => {
+      // Guard against stale summary write if the conversation was cleared while awaiting the LLM.
+      const stillPresent = this.db.prepare('SELECT 1 FROM turns WHERE id=? AND conversation_id=?').get(lastTurn.id, conversationId);
+      if (!stillPresent) return false;
+      this.db.prepare(`
+        INSERT INTO conversation_summaries(conversation_id, summary, covered_turns, last_turn_rowid, updated_at)
+        VALUES(?,?,?,?,?)
+        ON CONFLICT(conversation_id) DO UPDATE SET
+          summary=excluded.summary,
+          covered_turns=excluded.covered_turns,
+          last_turn_rowid=excluded.last_turn_rowid,
+          updated_at=excluded.updated_at
+      `).run(conversationId, summary, coveredTurns, lastRowid, now);
+      return true;
+    });
+    if (!committed) return {status: 'stale', summary: null};
 
     return {status: 'compacted', added_turns: turns.length, summary: this.getSummary(conversationId)};
   }

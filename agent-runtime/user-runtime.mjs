@@ -1,4 +1,4 @@
-import {mkdirSync} from 'node:fs';
+import {existsSync,mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {Store} from './store.mjs';
 import {Agent,BackgroundWorker} from './agent.mjs';
@@ -18,37 +18,39 @@ import {ConversationCompactor} from './context-compaction.mjs';
 
 const SAFE_USER_ID=/^[0-9a-f-]{36}$/i;
 
-export function buildUserRuntime({dbPath,growthPath,assetDir,gateway,memoryMode='lexical',enableLongMemory=true,enableEmbeddings=false,enablePersonalUnderstanding=true}){
+export function buildUserRuntime({dbPath,growthPath,assetDir,gateway,memoryMode='lexical',enableLongMemory=true,enableEmbeddings=false,enablePersonalUnderstanding=true,utilityModel=null}){
   if(growthPath===dbPath)throw Error('Growth and transcript databases must be separate');
+  const resolvedUtilityModel=utilityModel??(process.env.BECOMING_UTILITY_MODEL?.trim()||null);
   const store=new Store(dbPath);
   const assetStore=new AssetStore(store,assetDir);
   const memory=!enableLongMemory?null:['historical','improved'].includes(memoryMode)
-    ?new HistoricalMemory(store,gateway,{improved:memoryMode==='improved',embedder:enableEmbeddings?gateway:null})
-    :new LongMemory(store,gateway,{semantic:memoryMode==='semantic'});
-  const understanding=!enablePersonalUnderstanding?null:new PersonalUnderstanding(store,gateway);
+    ?new HistoricalMemory(store,gateway,{improved:memoryMode==='improved',embedder:enableEmbeddings?gateway:null,utilityModel:resolvedUtilityModel})
+    :new LongMemory(store,gateway,{semantic:memoryMode==='semantic',utilityModel:resolvedUtilityModel});
+  const understanding=!enablePersonalUnderstanding?null:new PersonalUnderstanding(store,gateway,{utilityModel:resolvedUtilityModel});
   const growth=new GrowthTools(gateway,new GrowthStore(growthPath));
   const taskStore=new ScheduledTaskStore(store);
   const archiveStore=new ChatArchiveStore(store);
-  const archiveAdvisor=new ChatArchiveAdvisor(archiveStore,gateway);
+  const archiveAdvisor=new ChatArchiveAdvisor(archiveStore,gateway,{utilityModel:resolvedUtilityModel});
   const pushService=new PushService(store,{allowLoopback:process.env.BECOMING_ALLOW_LOOPBACK_PUSH==='1'});
-  const compactor=new ConversationCompactor(store,gateway,{keepRecent:16});
+  const historyTurns=16;
+  const compactor=new ConversationCompactor(store,gateway,{keepRecent:historyTurns,utilityModel:resolvedUtilityModel});
   const capabilities=registerDefaultCapabilities({registry:new CapabilityRegistry(),growth,gateway,assetStore});
   registerResearchCapabilities(capabilities);
   registerRichVisualCapabilities(capabilities);
   archiveStore.registerCapabilities(capabilities);
   pushService.registerCapabilities(capabilities);
-  const agent=new Agent(store,gateway,{memory,understanding,growth,capabilities,archives:archiveStore,archiveAdvisor,pushService,compactor,historyTurns:16,defaultReasoningEffort:'high'});
+  const agent=new Agent(store,gateway,{memory,understanding,growth,capabilities,archives:archiveStore,archiveAdvisor,pushService,compactor,historyTurns,defaultReasoningEffort:null});
   const scheduler=new TaskScheduler({taskStore,agent,pushService,archiveStore});
   scheduler.registerCapabilities(capabilities);
   const worker=new BackgroundWorker(store,{
-    'long_memory.extract':id=>{if(!memory)throw Error('Memory disabled');return memory.extract(id);},
-    'personal_understanding.process':id=>{if(!understanding)throw Error('Understanding disabled');return understanding.processTurn(id);},
-    'conversation.compact':id=>{
+    'long_memory.extract':(id,opts)=>{if(!memory)throw Error('Memory disabled');return memory.extract(id,opts);},
+    'personal_understanding.process':(id,opts)=>{if(!understanding)throw Error('Understanding disabled');return understanding.processTurn(id,opts);},
+    'conversation.compact':(id,opts)=>{
       const turn=store.turn(id);
       if(!turn)return;
-      return compactor.compact(turn.conversation_id,{keepRecent:16});
+      return compactor.compact(turn.conversation_id,{keepRecent:agent.historyTurns,signal:opts?.signal??null});
     }
-  });
+  },{retryBackoffMs:[10_000,60_000],jobTimeoutMs:120_000});
   return {
     store,
     assetStore,
@@ -65,28 +67,41 @@ export function buildUserRuntime({dbPath,growthPath,assetDir,gateway,memoryMode=
     worker,
     close(){
       scheduler.stop();
+      try{store.db.exec('PRAGMA wal_checkpoint(PASSIVE)');}catch{}
       try{store.db.close();}catch{}
+      try{growth.store.db.exec('PRAGMA wal_checkpoint(PASSIVE)');}catch{}
       try{growth.store.db.close();}catch{}
     }
   };
 }
 
 export class UserRuntimeManager{
-  constructor({usersDir,gateway,memoryMode='lexical',enableLongMemory=true,enableEmbeddings=false,enablePersonalUnderstanding=true}){
+  constructor({usersDir,gateway,memoryMode='lexical',enableLongMemory=true,enableEmbeddings=false,enablePersonalUnderstanding=true,maxOpenRuntimes=32,idleTtlMs=10*60*1000}){
     this.usersDir=usersDir;
     this.gateway=gateway;
     this.memoryMode=memoryMode;
     this.enableLongMemory=enableLongMemory;
     this.enableEmbeddings=enableEmbeddings;
     this.enablePersonalUnderstanding=enablePersonalUnderstanding;
+    this.maxOpenRuntimes=maxOpenRuntimes;
+    this.idleTtlMs=idleTtlMs;
     this.runtimes=new Map();
+    this._lastAccess=new Map();
+    this._accessSeq=new Map();
+    this._tickingWorkers=false;
+    this._tickingSchedulers=false;
     mkdirSync(this.usersDir,{recursive:true});
   }
 
   get(userId){
     if(typeof userId!=='string'||!SAFE_USER_ID.test(userId))throw Error('Invalid user ID');
     const cached=this.runtimes.get(userId);
-    if(cached)return cached;
+    if(cached){
+      this._lastAccess.set(userId,Date.now());
+      this._accessSeq.set(userId,(this._accessSeq.get(userId)||0)+1);
+      return cached;
+    }
+    this._evictIfNeeded();
     const dir=join(this.usersDir,userId);
     mkdirSync(dir,{recursive:true});
     const runtime=buildUserRuntime({
@@ -100,32 +115,92 @@ export class UserRuntimeManager{
       enablePersonalUnderstanding:this.enablePersonalUnderstanding
     });
     this.runtimes.set(userId,runtime);
+    this._lastAccess.set(userId,Date.now());
+    this._accessSeq.set(userId,(this._accessSeq.get(userId)||0)+1);
     return runtime;
   }
 
+  _isRuntimeBusy(runtime){
+    if(runtime.worker?.active)return true;
+    if(runtime.scheduler?._runningIds?.size>0)return true;
+    if(runtime.pushService?._clients?.size>0)return true;
+    if(runtime.agent?.isBusy?.())return true;
+    return false;
+  }
+
+  _evictIfNeeded(now=Date.now()){
+    for(const [uid,runtime] of this.runtimes.entries()){
+      const last=this._lastAccess.get(uid)||0;
+      if(now-last>this.idleTtlMs&&!this._isRuntimeBusy(runtime)){
+        runtime.close();
+        this.runtimes.delete(uid);
+        this._lastAccess.delete(uid);
+      }
+    }
+    while(this.runtimes.size>=this.maxOpenRuntimes){
+      let oldestUid=null,oldestAt=Infinity;
+      for(const [uid,runtime] of this.runtimes.entries()){
+        if(this._isRuntimeBusy(runtime))continue;
+        const at=this._lastAccess.get(uid)||0;
+        if(at<oldestAt){oldestAt=at;oldestUid=uid;}
+      }
+      if(!oldestUid)break;
+      this.runtimes.get(oldestUid)?.close();
+      this.runtimes.delete(oldestUid);
+      this._lastAccess.delete(oldestUid);
+    }
+  }
+
   async tickWorkers(){
-    for(const runtime of this.runtimes.values()){
-      try{await runtime.worker.tick();}catch{console.error('Background worker tick failed');}
+    if(this._tickingWorkers)return;
+    this._tickingWorkers=true;
+    try{
+      for(const [uid,runtime] of [...this.runtimes.entries()]){
+        if(this.runtimes.get(uid)!==runtime)continue;
+        try{await runtime.worker.tick();}catch(err){console.error('Background worker tick failed:',err?.message||err);}
+      }
+    }finally{
+      this._tickingWorkers=false;
     }
   }
 
   async tickSchedulers(authStore){
-    if(authStore){
-      for(const user of authStore.listUsers()){
-        try{
-          const runtime=this.get(user.id);
-          await runtime.scheduler.tick();
-        }catch{console.error('Scheduled task tick failed');}
+    if(this._tickingSchedulers)return;
+    this._tickingSchedulers=true;
+    try{
+      if(authStore){
+        for(const user of authStore.listUsers()){
+          const dbPath=join(this.usersDir,user.id,'agent.sqlite3');
+          if(!this.runtimes.has(user.id)&&!existsSync(dbPath))continue;
+          const wasLoaded=this.runtimes.has(user.id);
+          try{
+            const runtime=this.get(user.id);
+            const seqBefore=this._accessSeq.get(user.id)||0;
+            await runtime.scheduler.tick();
+            const touchedDuringTick=(this._accessSeq.get(user.id)||0)!==seqBefore;
+            const hasEnabledTask=Boolean(runtime.store.db.prepare('SELECT 1 FROM scheduled_tasks WHERE enabled=1 LIMIT 1').get());
+            // Only release if it was transiently opened by scheduler AND no concurrent HTTP request accessed it.
+            if(!wasLoaded&&!touchedDuringTick&&this.runtimes.get(user.id)===runtime&&!this._isRuntimeBusy(runtime)&&!hasEnabledTask){
+              runtime.close();
+              this.runtimes.delete(user.id);
+              this._lastAccess.delete(user.id);
+            }
+          }catch(err){console.error('Scheduled task tick failed:',err?.message||err);}
+        }
+        return;
       }
-      return;
-    }
-    for(const runtime of this.runtimes.values()){
-      try{await runtime.scheduler.tick();}catch{console.error('Scheduled task tick failed');}
+      for(const [uid,runtime] of [...this.runtimes.entries()]){
+        if(this.runtimes.get(uid)!==runtime)continue;
+        try{await runtime.scheduler.tick();}catch(err){console.error('Scheduled task tick failed:',err?.message||err);}
+      }
+    }finally{
+      this._tickingSchedulers=false;
     }
   }
 
   closeAll(){
     for(const runtime of this.runtimes.values())runtime.close();
     this.runtimes.clear();
+    this._lastAccess.clear();
   }
 }

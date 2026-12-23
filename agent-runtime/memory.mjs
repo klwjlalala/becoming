@@ -26,7 +26,13 @@ export function terms(text){
 }
 const overlap=(a,b)=>[...a].filter(x=>b.has(x)).length;
 const has=(text,cues)=>cues.some(cue=>text.includes(cue));
-function retrievalSuppression(query){
+export function stripJsonFence(raw){
+  if(typeof raw!=='string')return '';
+  const trimmed=raw.trim();
+  const fenced=trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  return fenced?fenced[1].trim():trimmed;
+}
+export function retrievalSuppression(query){
   const reflective=has(query,PERSONAL_QUERY_CUES);
   return has(query,LISTEN_ONLY_CUES)?'listen_only':has(query,THIRD_PARTY_ONLY_CUES)&&!has(query,['我自己','我也','我为什么','我感到','让我','对我来说'])?'third_party_only':has(query,TRANSIENT_MOOD_CUES)&&!reflective?'transient_mood':null;
 }
@@ -40,40 +46,46 @@ export function parseCandidate(item,user){
   return {key,category,quote,replaces};
 }
 export class LongMemory{
-  constructor(store,model,{semantic=false}={}){this.store=store;this.db=store.db;this.model=model;this.semantic=semantic;this.lastSearch=null;}
+  constructor(store,model,{semantic=false,utilityModel=null}={}){this.store=store;this.db=store.db;this.model=model;this.semantic=semantic;this.utilityModel=utilityModel;this.lastSearch=null;}
+  _utilityOpts(){return {reasoningEffort:'low',...(this.utilityModel?{model:this.utilityModel}:{})};}
   blockedKeys(){return this.db.prepare('SELECT key FROM blocked_memory_keys ORDER BY key').all().map(r=>r.key);}
   allow(key){return this.db.prepare('DELETE FROM blocked_memory_keys WHERE key=?').run(normalize(key)).changes>0;}
   forget(key){key=normalize(key);return this.store.transaction(()=>{this.db.prepare('INSERT OR IGNORE INTO blocked_memory_keys VALUES(?)').run(key);return this.db.prepare('DELETE FROM long_memories WHERE key=?').run(key).changes;});}
   list(active=true){
     return this.db.prepare('SELECT m.*,t.created_at AS recorded_at,t.user AS source FROM long_memories m JOIN turns t ON t.id=m.source_turn_id'+(active?' WHERE m.active=1':'')+' ORDER BY m.id DESC').all().filter(m=>!SECRET.test(m.source)&&completeQuote(m.quote,m.source)).map(({source,...m})=>m);
   }
-  async retrieve(query,limit=5){
-    this.lastSearch=null;
+  async retrieve(query,limit=5,{traceOut=null}={}){
+    const setTrace=t=>{this.lastSearch=t;if(traceOut)traceOut.value=t;};
+    setTrace(null);
     if(!Number.isInteger(limit)||limit<0||limit>10)throw Error('Invalid limit');
     if(!limit||!query.trim()||SECRET.test(query)){
-      this.lastSearch={candidate_ids:[],selected_ids:[],query_mode:'empty'};
+      setTrace({candidate_ids:[],selected_ids:[],query_mode:'empty'});
       return [];
     }
     const suppression=retrievalSuppression(query);
     if(suppression){
-      this.lastSearch={candidate_ids:[],selected_ids:[],query_mode:'suppressed',suppression_reason:suppression};
+      setTrace({candidate_ids:[],selected_ids:[],query_mode:'suppressed',suppression_reason:suppression});
       return [];
     }
     const q=terms(query),ranked=this.list().map(m=>{let score=3*overlap(q,terms(m.key))+overlap(q,terms(m.quote));if(score&&CUES[m.category].some(c=>query.includes(c)))score++;return {m,score};}).sort((a,b)=>b.score-a.score||b.m.id-a.m.id);
     if(!this.semantic){
       const candidates=ranked.filter(r=>r.score>0),selected=candidates.slice(0,limit).map(r=>r.m);
-      this.lastSearch={candidate_ids:candidates.map(r=>r.m.id),selected_ids:selected.map(m=>m.id),query_mode:'lexical'};
+      setTrace({candidate_ids:candidates.map(r=>r.m.id),selected_ids:selected.map(m=>m.id),query_mode:'lexical'});
       return selected;
     }
     const pool=ranked.slice(0,40).map(r=>r.m);
-    if(!pool.length){this.lastSearch={candidate_ids:[],selected_ids:[],query_mode:'semantic'};return [];}
-    const raw=await this.model.complete([{role:'system',content:SELECT_PROMPT},{role:'user',content:JSON.stringify({query,limit,candidates:pool.map(({id,key,category,quote})=>({id,key,category,quote}))})}]);
-    const ids=JSON.parse(raw),known=new Map(pool.map(m=>[m.id,m]));
+    if(!pool.length){setTrace({candidate_ids:[],selected_ids:[],query_mode:'semantic'});return [];}
+    const raw=await this.model.complete([{role:'system',content:SELECT_PROMPT},{role:'user',content:JSON.stringify({query,limit,candidates:pool.map(({id,key,category,quote})=>({id,key,category,quote}))})}],this._utilityOpts());
+    const ids=JSON.parse(stripJsonFence(raw)),known=new Map(pool.map(m=>[m.id,m]));
     if(!Array.isArray(ids)||ids.length>limit||new Set(ids).size!==ids.length||ids.some(id=>!Number.isInteger(id)||!known.has(id)))throw Error('Invalid selected ID');
-    this.lastSearch={candidate_ids:pool.map(m=>m.id),selected_ids:ids,query_mode:'semantic'};
+    setTrace({candidate_ids:pool.map(m=>m.id),selected_ids:ids,query_mode:'semantic'});
     return ids.map(id=>known.get(id));
   }
-  context(items){return MEMORY_CONTEXT+'\n'+JSON.stringify(items.map(({recorded_at,active,...m})=>({...m,recorded_at_utc:recorded_at,active:!!active})));}
+  context(items,maxChars=2800){
+    const encoded=items.map(({recorded_at,active,...m})=>({...m,recorded_at_utc:recorded_at,active:!!active}));
+    while(encoded.length>1&&JSON.stringify(encoded).length>maxChars)encoded.pop();
+    return MEMORY_CONTEXT+'\n'+JSON.stringify(encoded);
+  }
   receipt(id){return this.db.prepare('SELECT 1 FROM long_memory_extraction_receipts WHERE turn_id=?').get(id);}
   mark(id){this.db.prepare('INSERT OR IGNORE INTO long_memory_extraction_receipts VALUES(?)').run(id);}
   writeChecked(c,turnId){
@@ -95,15 +107,15 @@ export class LongMemory{
   }
   extractionPrompt(){return EXTRACT_PROMPT;}
   validateRevision(_candidate){}
-  async extract(turnId){
+  async extract(turnId,{signal=null}={}){
     if(this.receipt(turnId))return {written:[],rejected:0};
     const turn=this.store.turn(turnId);if(!turn)throw Error('Missing source');
     const user=turn.user;
     if(user.length>8000||SECRET.test(user)){this.mark(turnId);return {written:[],rejected:0};}
     const q=terms(user),score=m=>overlap(q,new Set([...terms(m.key),...terms(m.quote)]));
     const hints=this.list().sort((a,b)=>score(b)-score(a)||b.id-a.id).slice(0,30).map(({id,key,category,quote})=>({id,key,category,quote}));
-    const raw=await this.model.complete([{role:'system',content:this.extractionPrompt()},{role:'user',content:JSON.stringify({current_user_message:user,existing_slots:hints,blocked_keys:this.blockedKeys().slice(0,100)})}]);
-    const data=JSON.parse(raw);if(!Array.isArray(data)||data.length>12)throw Error('Invalid extraction batch');
+    const raw=await this.model.complete([{role:'system',content:this.extractionPrompt()},{role:'user',content:JSON.stringify({current_user_message:user,existing_slots:hints,blocked_keys:this.blockedKeys().slice(0,100)})}],{...this._utilityOpts(),...(signal?{signal}:{})});
+    const data=JSON.parse(stripJsonFence(raw));if(!Array.isArray(data)||data.length>12)throw Error('Invalid extraction batch');
     const parsed=[];let rejected=0,conflicts=0;
     for(const item of data){try{parsed.push(parseCandidate(item,user));}catch{rejected++;}}
     const counts=new Map();for(const c of parsed)counts.set(c.key,(counts.get(c.key)||0)+1);

@@ -7,8 +7,8 @@
   <meta name="description" content="一个以你真实生活为中心，支持自我探索、学习、实践与回顾的个人成长空间。">
   <title>成为更好的自己</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231677FF'/%3E%3Cg fill='none' stroke='%23FFFFFF' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round' transform='translate(4 4)'%3E%3Cpath d='M12 21v-8'/%3E%3Cpath d='M12 13C6 13 4 9 4 5c4 0 8 2 8 8Z'/%3E%3Cpath d='M12 15c0-5 3-8 8-9 0 5-2 9-8 9Z'/%3E%3C/g%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/style.css?v=20261223-1">
-  <link rel="stylesheet" href="/modules.css?v=20261223-1">
+  <link rel="stylesheet" href="/style.css?v=20261223-2">
+  <link rel="stylesheet" href="/modules.css?v=20261223-2">
 </head>
 <body>
   <div class="app-shell">
@@ -114,7 +114,7 @@
             <button class="load-older" id="load-older" type="button" hidden>↑ 查看更早的消息</button>
             <div class="demo-notice" id="demo-notice" hidden><span>示例体验</span> 以下内容为虚构数据，不会写入你的真实记录<button id="demo-exit" type="button">退出示例</button></div>
           </div>
-          <div class="history" id="history" aria-live="polite" aria-relevant="additions text">
+          <div class="history" id="history" role="log" aria-label="对话记录">
             <section class="welcome" id="welcome">
               <h2>聊聊</h2>
               <p class="welcome-description" hidden></p>
@@ -147,11 +147,11 @@
                 <div class="composer-controls">
                   <div class="model-control" id="model-control">
                     <input type="hidden" id="model-select" value="">
-                    <input type="hidden" id="reasoning-select" value="high">
+                    <input type="hidden" id="reasoning-select" value="medium">
                     <button class="model-trigger" id="model-trigger" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="model-popover" title="切换模型与思考深度">
                       <span class="model-trigger-name" id="model-trigger-name">默认模型</span>
                       <span class="model-trigger-sep" aria-hidden="true">·</span>
-                      <span class="model-trigger-effort" id="model-trigger-effort" data-effort="high">深度思考</span>
+                      <span class="model-trigger-effort" id="model-trigger-effort" data-effort="medium">智能均衡</span>
                       <svg class="model-trigger-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
                     </button>
                     <div class="model-popover" id="model-popover" role="dialog" aria-label="模型与思考深度设置" hidden>
@@ -534,10 +534,10 @@
         <section class="settings-section" id="settings-style-section">
           <h3>对话风格</h3>
           <div class="style-preset-grid" id="settings-style-group" role="radiogroup" aria-label="选择对话风格">
-            <button type="button" class="style-preset-btn" data-chat-style="warm" aria-checked="true">自然温暖</button>
-            <button type="button" class="style-preset-btn" data-chat-style="playful" aria-checked="false">轻松幽默</button>
-            <button type="button" class="style-preset-btn" data-chat-style="direct" aria-checked="false">直接坦率</button>
-            <button type="button" class="style-preset-btn" data-chat-style="calm" aria-checked="false">沉静深入</button>
+            <button type="button" role="radio" class="style-preset-btn" data-chat-style="warm" aria-checked="true">自然温暖</button>
+            <button type="button" role="radio" class="style-preset-btn" data-chat-style="playful" aria-checked="false">轻松幽默</button>
+            <button type="button" role="radio" class="style-preset-btn" data-chat-style="direct" aria-checked="false">直接坦率</button>
+            <button type="button" role="radio" class="style-preset-btn" data-chat-style="calm" aria-checked="false">沉静深入</button>
           </div>
           <small id="settings-style-hint">像聊得来的聪明朋友，有温度、有画面感。</small>
         </section>
@@ -767,7 +767,7 @@
       </div>
     </form>
   </dialog>
-  <script type="module" src="/app.js?v=20261223-1"></script>
-  <script type="module" src="/product.js?v=20261223-1"></script>
+  <script type="module" src="/app.js?v=20261223-2"></script>
+  <script type="module" src="/product.js?v=20261223-2"></script>
 </body>
 </html>

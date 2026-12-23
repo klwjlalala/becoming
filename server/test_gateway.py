@@ -89,3 +89,44 @@ class GatewayTest(unittest.TestCase):
         self.assertEqual(json.loads(chat_req.data)["model"],"codex/gpt-6.2-astra")
         self.assertEqual(bad_res.status_code,400)
         self.assertEqual(invalid_res.status_code,400)
+
+    @patch.dict(os.environ,{"BECOMING_BASE_URL":"http://127.0.0.1:9999/v1","BECOMING_API_KEY":"test-only","BECOMING_MODEL":"test-model"})
+    @patch("server.app.build_opener")
+    def test_long_conversation_and_transient_retry_and_stream_usage_fallback(self,opener):
+        import io
+        from urllib.error import HTTPError
+        from server import app as gateway_mod
+        orig_base = gateway_mod._RETRY_BASE_SECONDS
+        gateway_mod._RETRY_BASE_SECONDS = 0.001
+        try:
+            # 1. Accept >80 messages (e.g. 162 messages in 80-turn meaning exploration) + retry transient 429
+            ok_resp = MagicMock()
+            ok_resp.read.return_value = json.dumps({"choices":[{"message":{"content":"ok-after-retry"}}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}).encode()
+            ok_resp.__enter__.return_value = ok_resp
+            err_429 = HTTPError("http://127.0.0.1:9999/v1/chat/completions",429,"Too Many Requests",hdrs={"Retry-After":"0.001"},fp=io.BytesIO(b"rate limited"))
+            opener.return_value.open.side_effect = [err_429, ok_resp]
+            many_messages = [{"role":"system","content":"sys"}] + [{"role":"user" if i%2==0 else "assistant","content":f"m{i}"} for i in range(160)] + [{"role":"user","content":"final"}]
+            with TestClient(app) as client:
+                res = client.post("/v1/llm/complete",json={"messages":many_messages})
+            self.assertEqual(res.status_code,200)
+            self.assertEqual(res.json()["text"],"ok-after-retry")
+
+            # 2. include_usage=True sends stream_options and falls back cleanly on 400 WITHOUT stripping reasoning_effort
+            gateway_mod._UNSUPPORTED_PARAMS_CACHE.clear()
+            err_400 = HTTPError("http://127.0.0.1:9999/v1/chat/completions",400,"Bad Request",hdrs=None,fp=io.BytesIO(b'{"error":{"message":"Unknown parameter: stream_options"}}'))
+            sse_resp = MagicMock()
+            sse_resp.headers.get_content_type.return_value = "text/event-stream"
+            sse_resp.readline.side_effect = [b'data: {"choices":[{"delta":{"content":"hi"}}]}\n',b'\n',b'data: [DONE]\n',b'\n',b'']
+            opener.return_value.open.side_effect = [err_400, sse_resp]
+            with TestClient(app) as client:
+                sres = client.post("/v1/llm/stream",json={"messages":[{"role":"user","content":"hi"}],"reasoning_effort":"high","include_usage":True})
+            self.assertEqual(sres.status_code,200)
+            first_stream_req = json.loads(opener.return_value.open.call_args_list[-2].args[0].data)
+            second_stream_req = json.loads(opener.return_value.open.call_args_list[-1].args[0].data)
+            self.assertEqual(first_stream_req.get("stream_options"),{"include_usage":True})
+            self.assertEqual(first_stream_req.get("reasoning_effort"),"high")
+            self.assertNotIn("stream_options",second_stream_req)
+            self.assertEqual(second_stream_req.get("reasoning_effort"),"high","Rejecting stream_options must NOT strip reasoning_effort")
+        finally:
+            gateway_mod._RETRY_BASE_SECONDS = orig_base
+            gateway_mod._UNSUPPORTED_PARAMS_CACHE.clear()

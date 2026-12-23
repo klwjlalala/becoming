@@ -90,19 +90,26 @@ export async function closeDialog(dialog, { checkDirty } = {}) {
   if (!dialog || !dialog.open) return false;
   const st = getDialogState(dialog);
   if (st.closingPromise) return st.closingPromise;
+  if (st.dirtyChecking) return false;
 
   const dirtyCheck = typeof checkDirty === 'function' ? checkDirty : st.checkDirty;
   if (typeof dirtyCheck === 'function') {
     let isDirty = false;
     try { isDirty = Boolean(dirtyCheck()); } catch { isDirty = false; }
     if (isDirty) {
-      const discard = await confirmDialog({
-        title: '放弃未保存的修改？',
-        description: '当前有尚未保存的内容，关闭后这些修改将会丢失。',
-        confirmLabel: '放弃修改',
-        cancelLabel: '继续编辑',
-        danger: true
-      });
+      st.dirtyChecking = true;
+      let discard = false;
+      try {
+        discard = await confirmDialog({
+          title: '放弃未保存的修改？',
+          description: '当前有尚未保存的内容，关闭后这些修改将会丢失。',
+          confirmLabel: '放弃修改',
+          cancelLabel: '继续编辑',
+          danger: true
+        });
+      } finally {
+        st.dirtyChecking = false;
+      }
       if (!discard || !dialog.open) return false;
     }
   }
@@ -431,6 +438,11 @@ export function syncSlidingIndicator(groupEl, activeEl, { axis = 'x' } = {}) {
     st = { indicator, activeEl: null, axis, initialized: false, lastRect: null, anim: null, ro: null };
     if (typeof ResizeObserver === 'function') {
       st.ro = new ResizeObserver(() => {
+        if (!groupEl.isConnected) {
+          st.ro?.disconnect();
+          st.ro = null;
+          return;
+        }
         if (st.activeEl && st.activeEl.isConnected) {
           positionIndicator(groupEl, st, true);
         }
@@ -884,6 +896,12 @@ export function createOrbController(orbEl) {
     }
   };
 
+  const releaseAnims = () => {
+    if (outerAnim) { outerAnim.cancel(); outerAnim = null; }
+    if (midAnim) { midAnim.cancel(); midAnim = null; }
+    if (coreAnim) { coreAnim.cancel(); coreAnim = null; }
+  };
+
   const applyRate = (rate) => {
     currentRate = rate;
     if (outerAnim) outerAnim.playbackRate = rate;
@@ -899,6 +917,7 @@ export function createOrbController(orbEl) {
     }
     if (Math.abs(targetRate - currentRate) < 0.01) {
       applyRate(targetRate);
+      if (targetRate === 0) releaseAnims();
       return;
     }
     const startRate = currentRate;
@@ -913,6 +932,7 @@ export function createOrbController(orbEl) {
       } else {
         tweenRaf = 0;
         applyRate(targetRate);
+        if (targetRate === 0 || !orbEl.isConnected) releaseAnims();
       }
     };
     tweenRaf = requestAnimationFrame(step);
@@ -921,8 +941,9 @@ export function createOrbController(orbEl) {
   const setState = (state) => {
     const key = Object.hasOwn(ORB_RATES, state) ? state : 'idle';
     orbEl.dataset.state = key === 'idle' ? 'done' : key;
-    ensureAnims();
-    tweenToRate(ORB_RATES[key]);
+    const desired = ORB_RATES[key];
+    if (desired > 0 && !prefersReducedMotion()) ensureAnims();
+    tweenToRate(desired);
 
     if (ring && typeof ring.animate === 'function') {
       if (key === 'executing' && !prefersReducedMotion()) {

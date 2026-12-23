@@ -50,7 +50,7 @@ export function validate(tool,args){
 }
 export class GrowthStore{
  constructor(path){
-  this.db=new DatabaseSync(path);this.db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; '+SCHEMA+';');
+  this.db=new DatabaseSync(path);this.db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; '+SCHEMA+';');
   const existing=this.db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='growth_items'").get().sql;
   const cols=new Set(this.db.prepare('PRAGMA table_info(growth_items)').all().map(column=>column.name));
   if(!existing.includes("'abandoned'")||!cols.has('motivation')){
@@ -204,15 +204,15 @@ export class GrowthTools{
  cancel(id){return this.pending.delete(id);}
  getPending(id){const p=this.pending.get(id);return p?{token:p.token,preview:p.preview}:null;}
  toolDefinitions(){
-  const id={type:'integer',minimum:1,maximum:2147483647},offset={type:'integer',minimum:0,maximum:2147483647},text={type:'string',minLength:1,maxLength:2000},motivation={type:'string',maxLength:1000},due_date={type:'string',minLength:10,maxLength:10},pinned_today={type:'boolean'};
-  const make=(name,description,properties,required=[])=>({name,description,category:'growth',keywords:['成长','目标','行动','复盘','记录','growth'],parameters:{type:'object',properties,required,additionalProperties:false}});
+  const id={type:'integer',minimum:1,maximum:2147483647},offset={type:'integer',minimum:0,maximum:2147483647},text={type:'string',minLength:1,maxLength:2000},motivation={type:'string',maxLength:1000},due_date={type:'string',nullable:true,minLength:0,maxLength:10},pinned_today={type:'boolean'};
+  const make=(name,description,properties,required=[],parallelSafe=false)=>({name,description,category:'growth',parallelSafe,keywords:['成长','目标','行动','复盘','记录','growth'],parameters:{type:'object',properties,required,additionalProperties:false}});
   return [
-   make('list_goals','Read the current list of growth goals. Use only when the user asks to inspect existing goals.',{offset}),
-   make('get_goal','Read one existing goal and its actions and reflections. The goal ID must come from a real query or the user.',{goal_id:id,offset},['goal_id']),
-   make('create_goal','Propose a new growth goal. The user must confirm before it is saved.',{text,motivation},['text']),
+   make('list_goals','Read the current list of growth goals. Use only when the user asks to inspect existing goals.',{offset},[],true),
+   make('get_goal','Read one existing goal and its actions and reflections. The goal ID must come from a real query or the user.',{goal_id:id,offset},['goal_id'],true),
+   make('create_goal','Propose a new growth goal. The user must confirm before it is saved.',{text,motivation,status:{type:'string',enum:['exploring','active','paused','completed','abandoned']}},['text']),
    make('create_action','Propose an action under an existing goal. The user must confirm before it is saved.',{goal_id:id,text,due_date,pinned_today},['goal_id','text']),
    make('record_reflection','Propose a reflection under an existing goal. The user must confirm before it is saved.',{goal_id:id,text},['goal_id','text']),
-   make('update_item','Propose an update to an existing goal, action or reflection. The user must confirm before it is saved.',{id,text,motivation,due_date,pinned_today,status:{type:'string',enum:['exploring','active','paused','completed','abandoned','pending','done','skipped'] }},['id']),
+   make('update_item','Propose an update to an existing goal, action or reflection. The user must confirm before it is saved.',{id,text,motivation,due_date,pinned_today,status:{type:'string',enum:['exploring','active','paused','completed','abandoned','pending','done','skipped']}},['id']),
    make('delete_item','Propose deletion of an existing goal, action or reflection. Deleting a goal also deletes its children. The user must confirm before it is saved.',{id},['id'])
   ];
  }

@@ -1,18 +1,21 @@
 """Development-only stateless LLM gateway. The agent lives entirely in Node."""
 import json
 import base64
+import logging
 import os
+import random
 import re
 import time
 from typing import Literal
 from urllib.request import Request, build_opener
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 from becoming.models import NoRedirect
 
+logger = logging.getLogger("becoming.gateway")
 app = FastAPI(title="Becoming LLM gateway")
 MODEL_ID_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
 NON_CHAT_MODEL_RE = re.compile(
@@ -20,6 +23,11 @@ NON_CHAT_MODEL_RE = re.compile(
     re.I,
 )
 _MODEL_CACHE: dict[tuple[str, str, str, str], tuple[float, list[dict[str, str]]]] = {}
+_UNSUPPORTED_PARAMS_CACHE: dict[tuple[str, str, str], tuple[float, set[str]]] = {}
+_TRANSIENT_HTTP_CODES = frozenset({429, 502, 503, 504})
+_RETRY_MAX_ATTEMPTS = 2
+_RETRY_BASE_SECONDS = 0.4
+_RETRY_MAX_WAIT_SECONDS = 4.0
 
 
 def _gateway_config() -> tuple[str, str | None, str | None, bool]:
@@ -115,6 +123,12 @@ def _list_available_models(base: str, key: str, default_model: str) -> list[dict
         if default_model not in seen:
             add(default_model)
 
+    if len(_MODEL_CACHE) >= 128:
+        expired = [k for k, (exp, _) in _MODEL_CACHE.items() if exp <= now]
+        for k in expired:
+            _MODEL_CACHE.pop(k, None)
+        if len(_MODEL_CACHE) >= 128:
+            _MODEL_CACHE.pop(next(iter(_MODEL_CACHE)), None)
     _MODEL_CACHE[cache_key] = (now + 60.0, list(models))
     return models
 
@@ -148,11 +162,12 @@ class Message(BaseModel):
         return self
 
 class Completion(BaseModel):
-    messages: list[Message] = Field(min_length=1,max_length=80)
+    messages: list[Message] = Field(min_length=1,max_length=240)
     tools: list[dict] | None = Field(default=None,max_length=32)
     tool_choice: str | dict | None = None
     model: str | None = Field(default=None,min_length=1,max_length=128)
     reasoning_effort: Literal["low", "medium", "high"] | None = None
+    include_usage: bool | None = None
 
     @model_validator(mode="after")
     def validate_tools(self):
@@ -197,14 +212,88 @@ def list_models():
         return {"default_model": default_model, "models": []}
     return {"default_model": default_model, "models": _list_available_models(base, key, default_model)}
 
-def _should_retry_without_reasoning(exc: HTTPError) -> bool:
-    if exc.code != 400:
-        return False
+def _read_http_error_detail(exc: HTTPError) -> str:
     try:
-        detail = exc.read().decode("utf-8", errors="ignore").lower()
+        raw = exc.read()
+        return raw.decode("utf-8", errors="ignore")[:500] if raw else ""
     except Exception:
-        return False
-    return "reasoning" in detail or "unsupported" in detail or "unknown parameter" in detail or "extra_forbidden" in detail
+        return ""
+    finally:
+        try:
+            exc.close()
+        except Exception:
+            pass
+
+
+def _get_unsupported_params(base: str, model: str, endpoint: str) -> set[str]:
+    now = time.monotonic()
+    entry = _UNSUPPORTED_PARAMS_CACHE.get((base, model, endpoint))
+    if entry and entry[0] > now:
+        return set(entry[1])
+    if entry:
+        _UNSUPPORTED_PARAMS_CACHE.pop((base, model, endpoint), None)
+    return set()
+
+
+def _mark_unsupported_param(base: str, model: str, endpoint: str, param: str) -> None:
+    now = time.monotonic()
+    if len(_UNSUPPORTED_PARAMS_CACHE) >= 256:
+        for k in [k for k, (exp, _) in _UNSUPPORTED_PARAMS_CACHE.items() if exp <= now]:
+            _UNSUPPORTED_PARAMS_CACHE.pop(k, None)
+        if len(_UNSUPPORTED_PARAMS_CACHE) >= 256:
+            _UNSUPPORTED_PARAMS_CACHE.pop(next(iter(_UNSUPPORTED_PARAMS_CACHE)), None)
+    existing = _get_unsupported_params(base, model, endpoint)
+    existing.add(param)
+    _UNSUPPORTED_PARAMS_CACHE[(base, model, endpoint)] = (now + 1800.0, existing)
+
+
+def _match_specific_param(detail: str, *markers: str) -> bool:
+    low = detail.lower()
+    return any(m in low for m in markers)
+
+
+def _is_generic_param_error(detail: str) -> bool:
+    low = detail.lower()
+    return "unsupported" in low or "unknown parameter" in low or "extra_forbidden" in low
+
+
+def _should_retry_without_param(detail: str, *markers: str) -> bool:
+    return _match_specific_param(detail, *markers) or _is_generic_param_error(detail)
+
+
+def _retry_delay_seconds(exc: Exception, attempt: int) -> float:
+    if isinstance(exc, HTTPError) and exc.headers:
+        retry_after = exc.headers.get("Retry-After")
+        if retry_after:
+            try:
+                return max(0.05, min(float(retry_after), _RETRY_MAX_WAIT_SECONDS))
+            except ValueError:
+                pass
+    base = _RETRY_BASE_SECONDS * (2 ** attempt)
+    return min(base + random.uniform(0, base * 0.25), _RETRY_MAX_WAIT_SECONDS)
+
+
+def _open_with_retry(req_factory, *, timeout: int, allow_retry: bool = True):
+    attempts = (_RETRY_MAX_ATTEMPTS + 1) if allow_retry else 1
+    for attempt in range(attempts):
+        req = req_factory()
+        try:
+            return build_opener(NoRedirect()).open(req, timeout=timeout)
+        except HTTPError as exc:
+            if allow_retry and exc.code in _TRANSIENT_HTTP_CODES and attempt < attempts - 1:
+                delay = _retry_delay_seconds(exc, attempt)
+                detail = _read_http_error_detail(exc)
+                logger.warning("Transient upstream HTTP %s (attempt %s/%s), retrying in %.2fs: %s", exc.code, attempt + 1, attempts, delay, detail[:160])
+                time.sleep(delay)
+                continue
+            raise
+        except (URLError, TimeoutError, OSError) as exc:
+            if allow_retry and attempt < attempts - 1:
+                delay = _retry_delay_seconds(exc, attempt)
+                logger.warning("Transient upstream network error (%s, attempt %s/%s), retrying in %.2fs", type(exc).__name__, attempt + 1, attempts, delay)
+                time.sleep(delay)
+                continue
+            raise
 
 
 @app.post("/v1/llm/complete")
@@ -217,20 +306,28 @@ def llm(request: Completion):
             raise HTTPException(503,"Model not configured")
         model = _resolve_chat_model(request.model, base, key, default_model)
         payload={"model":model,"messages":[m.model_dump(exclude_none=True) for m in request.messages]}
-        if request.tools is not None: payload["tools"]=request.tools
-        if request.tool_choice is not None: payload["tool_choice"]=request.tool_choice
-        if request.reasoning_effort is not None: payload["reasoning_effort"]=request.reasoning_effort
+        unsupported=_get_unsupported_params(base, model, "complete")
+        if request.tools:
+            payload["tools"]=request.tools
+            if request.tool_choice is not None: payload["tool_choice"]=request.tool_choice
+        if request.reasoning_effort is not None and "reasoning_effort" not in unsupported:
+            payload["reasoning_effort"]=request.reasoning_effort
         def call_upstream(body_dict: dict):
-            req=Request(base.rstrip("/")+"/chat/completions",data=json.dumps(body_dict).encode(),headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"},method="POST")
-            with build_opener(NoRedirect()).open(req,timeout=180) as response:
+            encoded=json.dumps(body_dict).encode()
+            url=base.rstrip("/")+"/chat/completions"
+            headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"}
+            with _open_with_retry(lambda: Request(url,data=encoded,headers=headers,method="POST"),timeout=180) as response:
                 return json.load(response)
         try:
             result=call_upstream(payload)
         except HTTPError as exc:
-            if request.reasoning_effort is not None and _should_retry_without_reasoning(exc):
+            detail=_read_http_error_detail(exc)
+            if exc.code == 400 and "reasoning_effort" in payload and _should_retry_without_param(detail, "reasoning"):
+                _mark_unsupported_param(base, model, "complete", "reasoning_effort")
                 fallback_payload={k:v for k,v in payload.items() if k!="reasoning_effort"}
                 result=call_upstream(fallback_payload)
             else:
+                logger.warning("Upstream complete failed HTTP %s: %s", exc.code, detail[:200])
                 raise
         choice=result["choices"][0]
         message=choice["message"]
@@ -248,7 +345,10 @@ def llm(request: Completion):
         return {"text":content.strip(),"tool_calls":tool_calls,"finish_reason":choice.get("finish_reason"),"usage":result.get("usage"),**({"reasoning":reasoning} if isinstance(reasoning,str) and reasoning.strip() else {})}
     except HTTPException:
         raise
-    except Exception:
+    except HTTPError as exc:
+        raise HTTPException(502,f"Upstream model request failed (HTTP {exc.code})") from None
+    except Exception as exc:
+        logger.warning("Upstream complete exception (%s)", type(exc).__name__)
         raise HTTPException(502,"Upstream model request failed") from None
 
 
@@ -263,20 +363,56 @@ def llm_stream(request: Completion):
             raise HTTPException(503,"Model not configured")
         model = _resolve_chat_model(request.model, base, key, default_model)
         payload={"model":model,"messages":[m.model_dump(exclude_none=True) for m in request.messages],"stream":True}
-        if request.tools is not None: payload["tools"]=request.tools
-        if request.tool_choice is not None: payload["tool_choice"]=request.tool_choice
-        if request.reasoning_effort is not None: payload["reasoning_effort"]=request.reasoning_effort
+        unsupported=_get_unsupported_params(base, model, "stream")
+        if request.tools:
+            payload["tools"]=request.tools
+            if request.tool_choice is not None: payload["tool_choice"]=request.tool_choice
+        if request.reasoning_effort is not None and "reasoning_effort" not in unsupported:
+            payload["reasoning_effort"]=request.reasoning_effort
+        if request.include_usage is True and "stream_options" not in unsupported:
+            payload["stream_options"]={"include_usage":True}
         def open_stream(body_dict: dict):
-            req=Request(base.rstrip("/")+"/chat/completions",data=json.dumps(body_dict).encode(),headers={"Authorization":"Bearer "+key,"Content-Type":"application/json","Accept":"text/event-stream"},method="POST")
-            return build_opener(NoRedirect()).open(req,timeout=180)
-        try:
-            upstream=open_stream(payload)
-        except HTTPError as exc:
-            if request.reasoning_effort is not None and _should_retry_without_reasoning(exc):
-                fallback_payload={k:v for k,v in payload.items() if k!="reasoning_effort"}
-                upstream=open_stream(fallback_payload)
-            else:
-                raise
+            encoded=json.dumps(body_dict).encode()
+            url=base.rstrip("/")+"/chat/completions"
+            headers={"Authorization":"Bearer "+key,"Content-Type":"application/json","Accept":"text/event-stream"}
+            return _open_with_retry(lambda: Request(url,data=encoded,headers=headers,method="POST"),timeout=180)
+        upstream=None
+        current_payload=dict(payload)
+        for _ in range(3):
+            try:
+                upstream=open_stream(current_payload)
+                break
+            except HTTPError as exc:
+                detail=_read_http_error_detail(exc)
+                if exc.code != 400:
+                    raise
+                stripped=False
+                # Strip specifically named unsupported parameter(s) first so rejecting stream_options never strips reasoning_effort.
+                named_reasoning="reasoning_effort" in current_payload and _match_specific_param(detail, "reasoning")
+                named_stream="stream_options" in current_payload and _match_specific_param(detail, "stream_options", "include_usage")
+                if named_reasoning:
+                    _mark_unsupported_param(base, model, "stream", "reasoning_effort")
+                    current_payload={k:v for k,v in current_payload.items() if k!="reasoning_effort"}
+                    stripped=True
+                if named_stream:
+                    _mark_unsupported_param(base, model, "stream", "stream_options")
+                    current_payload={k:v for k,v in current_payload.items() if k!="stream_options"}
+                    stripped=True
+                if not stripped and _is_generic_param_error(detail):
+                    # Generic fallback: strip optional stream_options before reasoning_effort, one per attempt.
+                    if "stream_options" in current_payload:
+                        _mark_unsupported_param(base, model, "stream", "stream_options")
+                        current_payload={k:v for k,v in current_payload.items() if k!="stream_options"}
+                        stripped=True
+                    elif "reasoning_effort" in current_payload:
+                        _mark_unsupported_param(base, model, "stream", "reasoning_effort")
+                        current_payload={k:v for k,v in current_payload.items() if k!="reasoning_effort"}
+                        stripped=True
+                if not stripped:
+                    logger.warning("Upstream stream failed HTTP 400: %s", detail[:200])
+                    raise
+        if upstream is None:
+            raise HTTPException(502,"Upstream model stream failed")
         if upstream.headers.get_content_type()!="text/event-stream":
             upstream.close()
             raise HTTPException(502,"Upstream did not return an SSE stream")
@@ -293,8 +429,10 @@ def llm_stream(request: Completion):
     except HTTPException:
         raise
     except HTTPError as exc:
+        logger.warning("Upstream stream failed HTTP %s", exc.code)
         raise HTTPException(502,f"Upstream model stream failed (HTTP {exc.code})") from None
     except Exception as exc:
+        logger.warning("Upstream stream exception (%s)", type(exc).__name__)
         raise HTTPException(502,f"Upstream model stream failed ({type(exc).__name__})") from None
 
 class EmbeddingRequest(BaseModel):

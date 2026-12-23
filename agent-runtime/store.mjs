@@ -4,7 +4,8 @@ function withBlocks(row){if(!row)return row;let content_blocks=[];try{const pars
 export class Store {
   constructor(path){
     this.db=new DatabaseSync(path);
-    this.db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
+    this._txDepth=0;
+    this.db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY,title TEXT NOT NULL,created_at TEXT NOT NULL);
       INSERT OR IGNORE INTO conversations VALUES('default','长期会话',CURRENT_TIMESTAMP);
       CREATE TABLE IF NOT EXISTS meaning_explorations(conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE);
@@ -12,7 +13,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS conversation_instructions(conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,content TEXT NOT NULL CHECK(length(trim(content))>0 AND length(content)<=16000),source_turn_id TEXT REFERENCES turns(id) ON DELETE SET NULL,version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS conversation_instruction_sources(conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,source_turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,created_at TEXT NOT NULL,PRIMARY KEY(conversation_id,source_turn_id));
       CREATE TABLE IF NOT EXISTS turn_requests(request_id TEXT PRIMARY KEY,turn_id TEXT NOT NULL UNIQUE REFERENCES turns(id) ON DELETE CASCADE);
-      CREATE TABLE IF NOT EXISTS background_jobs(id INTEGER PRIMARY KEY,turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,kind TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',attempts INTEGER NOT NULL DEFAULT 0,error TEXT,priority INTEGER NOT NULL DEFAULT 0, UNIQUE(turn_id,kind));
+      CREATE TABLE IF NOT EXISTS background_jobs(id INTEGER PRIMARY KEY,turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,kind TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',attempts INTEGER NOT NULL DEFAULT 0,error TEXT,priority INTEGER NOT NULL DEFAULT 0,next_retry_at TEXT, UNIQUE(turn_id,kind));
       CREATE TABLE IF NOT EXISTS long_memories(id INTEGER PRIMARY KEY AUTOINCREMENT,key TEXT NOT NULL,category TEXT NOT NULL CHECK(category IN ('fact','experience','subjective')),quote TEXT NOT NULL,source_turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)));
       CREATE UNIQUE INDEX IF NOT EXISTS one_active_memory_per_key ON long_memories(key) WHERE active=1;
       CREATE TABLE IF NOT EXISTS blocked_memory_keys(key TEXT PRIMARY KEY);
@@ -53,17 +54,44 @@ export class Store {
 
     if(!this.db.prepare('PRAGMA table_info(turns)').all().some(c=>c.name==='conversation_id'))this.db.exec("ALTER TABLE turns ADD COLUMN conversation_id TEXT NOT NULL DEFAULT 'default'");
     if(!this.db.prepare('PRAGMA table_info(turns)').all().some(c=>c.name==='assistant_blocks'))this.db.exec("ALTER TABLE turns ADD COLUMN assistant_blocks TEXT NOT NULL DEFAULT '[]'");
-    if(!this.db.prepare('PRAGMA table_info(background_jobs)').all().some(c=>c.name==='priority'))this.db.exec('ALTER TABLE background_jobs ADD COLUMN priority INTEGER NOT NULL DEFAULT 0');
+    const jobCols=this.db.prepare('PRAGMA table_info(background_jobs)').all().map(c=>c.name);
+    if(!jobCols.includes('priority'))this.db.exec('ALTER TABLE background_jobs ADD COLUMN priority INTEGER NOT NULL DEFAULT 0');
+    if(!jobCols.includes('next_retry_at'))this.db.exec('ALTER TABLE background_jobs ADD COLUMN next_retry_at TEXT');
     const fragmentColumns=this.db.prepare('PRAGMA table_info(personal_fragments)').all().map(c=>c.name);
     if(!fragmentColumns.includes('record_kind'))this.db.exec("ALTER TABLE personal_fragments ADD COLUMN record_kind TEXT NOT NULL DEFAULT 'fragment' CHECK(record_kind IN ('fragment','review','goal_closure'))");
     if(!fragmentColumns.includes('title'))this.db.exec("ALTER TABLE personal_fragments ADD COLUMN title TEXT NOT NULL DEFAULT ''");
     this.db.exec('CREATE INDEX IF NOT EXISTS turns_conversation ON turns(conversation_id)');
-    this.db.exec("UPDATE background_jobs SET status=CASE WHEN attempts>=3 THEN 'failed' ELSE 'pending' END,error='Interrupted' WHERE status='running'");
-    this.db.exec("UPDATE background_jobs SET status='done',error=NULL WHERE kind='long_memory.extract' AND turn_id IN (SELECT turn_id FROM long_memory_extraction_receipts)");
+    this.db.exec("UPDATE background_jobs SET status=CASE WHEN attempts>=3 THEN 'failed' ELSE 'pending' END,error='Interrupted',next_retry_at=NULL WHERE status='running'");
+    this.db.exec("UPDATE background_jobs SET status='done',error=NULL,next_retry_at=NULL WHERE kind='long_memory.extract' AND turn_id IN (SELECT turn_id FROM long_memory_extraction_receipts)");
   }
   transaction(fn){
+    if(this._txDepth>0){
+      const sp='sp_'+this._txDepth;
+      this.db.exec('SAVEPOINT '+sp);
+      this._txDepth++;
+      try{
+        const r=fn();
+        this.db.exec('RELEASE SAVEPOINT '+sp);
+        this._txDepth--;
+        return r;
+      }catch(e){
+        this._txDepth--;
+        try{this.db.exec('ROLLBACK TO SAVEPOINT '+sp+'; RELEASE SAVEPOINT '+sp);}catch{}
+        throw e;
+      }
+    }
     this.db.exec('BEGIN IMMEDIATE');
-    try{const r=fn();this.db.exec('COMMIT');return r;}catch(e){this.db.exec('ROLLBACK');throw e;}
+    this._txDepth=1;
+    try{
+      const r=fn();
+      this.db.exec('COMMIT');
+      this._txDepth=0;
+      return r;
+    }catch(e){
+      this._txDepth=0;
+      try{this.db.exec('ROLLBACK');}catch{}
+      throw e;
+    }
   }
   conversations(){return this.db.prepare('SELECT * FROM conversations ORDER BY created_at,id').all();}
   createConversation(title='新会话'){if(typeof title!=='string'||!title.trim()||title.length>120)throw Error('Invalid title');const c={id:randomUUID(),title:title.trim(),created_at:new Date().toISOString()};this.db.prepare('INSERT INTO conversations VALUES(?,?,?)').run(c.id,c.title,c.created_at);return c;}
@@ -145,16 +173,25 @@ export class Store {
   }
   turn(id){return withBlocks(this.db.prepare('SELECT id,user,assistant,assistant_blocks,created_at,conversation_id FROM turns WHERE id=?').get(id));}
   jobs(turnId){return turnId?this.db.prepare('SELECT * FROM background_jobs WHERE turn_id=? ORDER BY id').all(turnId):this.db.prepare('SELECT * FROM background_jobs ORDER BY id DESC LIMIT 200').all();}
-  claim(){
+  claim(now=Date.now()){
+    const nowIso=new Date(now).toISOString();
     return this.transaction(()=>{
-      const j=this.db.prepare("SELECT * FROM background_jobs WHERE status='pending' AND attempts<3 ORDER BY priority DESC,id LIMIT 1").get();
+      const j=this.db.prepare("SELECT * FROM background_jobs WHERE status='pending' AND attempts<3 AND (next_retry_at IS NULL OR next_retry_at<=?) ORDER BY priority DESC,id LIMIT 1").get(nowIso);
       if(!j)return null;
-      this.db.prepare("UPDATE background_jobs SET status='running',attempts=attempts+1,error=NULL WHERE id=?").run(j.id);
+      this.db.prepare("UPDATE background_jobs SET status='running',attempts=attempts+1,error=NULL,next_retry_at=NULL WHERE id=?").run(j.id);
       return {...j,attempts:j.attempts+1};
     });
   }
-  finish(id,error=null){
-    this.db.prepare("UPDATE background_jobs SET status=CASE WHEN ? IS NULL THEN 'done' WHEN attempts>=3 THEN 'failed' ELSE 'pending' END,error=? WHERE id=? AND status='running'").run(error,error,id);
+  finish(id,error=null,{retryDelayMs=0,now=Date.now()}={}){
+    const cleanError=error?String(error).slice(0,500):null;
+    const nextRetryAt=cleanError&&retryDelayMs>0?new Date(now+retryDelayMs).toISOString():null;
+    this.db.prepare("UPDATE background_jobs SET status=CASE WHEN ? IS NULL THEN 'done' WHEN attempts>=3 THEN 'failed' ELSE 'pending' END,error=?,next_retry_at=CASE WHEN ? IS NULL OR attempts>=3 THEN NULL ELSE ? END WHERE id=? AND status='running'").run(cleanError,cleanError,cleanError,nextRetryAt,id);
+  }
+  hasPendingJob(kind,conversationId=null){
+    if(conversationId){
+      return !!this.db.prepare("SELECT 1 FROM background_jobs j JOIN turns t ON t.id=j.turn_id WHERE j.kind=? AND t.conversation_id=? AND j.status IN ('pending','running') LIMIT 1").get(kind,conversationId);
+    }
+    return !!this.db.prepare("SELECT 1 FROM background_jobs WHERE kind=? AND status IN ('pending','running') LIMIT 1").get(kind);
   }
   jobCounts(){return Object.fromEntries(this.db.prepare('SELECT status,COUNT(*) AS count FROM background_jobs GROUP BY status').all().map(r=>[r.status,r.count]));}
 

@@ -3,14 +3,19 @@ import {randomUUID} from 'node:crypto';
 const SCHEDULE_KINDS=['once','interval','daily','weekly'];
 const NOTIFY_MODES=['always','on_change'];
 const NO_NEW_UPDATE_RE=/^\s*\[NO_NEW_UPDATE\]/i;
-const TIME_RE=/^([01]\d|2[0-3]):([0-5]\d)$/;
+const TIME_RE=/^(\d{1,2}):([0-5]\d)$/;
+const ISO_LOCAL_RE=/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/;
+const HAS_TZ_RE=/(?:Z|[+-]\d{2}:?\d{2})$/i;
 const MODEL_RE=/^[A-Za-z0-9._:/-]{1,128}$/;
+const MAX_TASKS_PER_USER=50;
 
 function parseTimeOfDay(value){
   if(typeof value!=='string')throw Error('time_of_day must be HH:MM');
   const match=TIME_RE.exec(value.trim());
   if(!match)throw Error('time_of_day must be HH:MM');
-  return {hh:Number(match[1]),mm:Number(match[2]),text:match[1]+':'+match[2]};
+  const hh=Number(match[1]),mm=Number(match[2]);
+  if(hh<0||hh>23)throw Error('time_of_day must be HH:MM');
+  return {hh,mm,text:String(hh).padStart(2,'0')+':'+String(mm).padStart(2,'0')};
 }
 
 function parseTzOffset(value,fallback=-480){
@@ -19,14 +24,33 @@ function parseTzOffset(value,fallback=-480){
   return value;
 }
 
+function parseOnceTimestamp(raw,tzOffset=-480){
+  if(typeof raw!=='string'||!raw.trim())throw Error('run_at is required for once schedule');
+  const trimmed=raw.trim();
+  if(!HAS_TZ_RE.test(trimmed)){
+    const m=ISO_LOCAL_RE.exec(trimmed);
+    if(m){
+      const y=Number(m[1]),mo=Number(m[2]),d=Number(m[3]),h=Number(m[4]),mi=Number(m[5]),s=Number(m[6]||'0'),ms=Number((m[7]||'0').padEnd(3,'0'));
+      const check=new Date(Date.UTC(y,mo-1,d,h,mi,s,ms));
+      if(check.getUTCFullYear()!==y||check.getUTCMonth()!==mo-1||check.getUTCDate()!==d||check.getUTCHours()!==h||check.getUTCMinutes()!==mi||check.getUTCSeconds()!==s){
+        throw Error('Invalid run_at timestamp');
+      }
+      const utcMs=check.getTime()+tzOffset*60_000;
+      if(!Number.isNaN(utcMs))return utcMs;
+    }
+  }
+  const ts=Date.parse(trimmed);
+  if(Number.isNaN(ts))throw Error('Invalid run_at timestamp');
+  return ts;
+}
+
 export function computeNextRunAt(spec,nowMs=Date.now()){
   const kind=spec.schedule_kind;
   if(!SCHEDULE_KINDS.includes(kind))throw Error('Invalid schedule_kind');
+  const tzOffset=parseTzOffset(spec.tz_offset_minutes,-480);
   if(kind==='once'){
     const raw=spec.run_at??spec.next_run_at;
-    if(typeof raw!=='string'||!raw.trim())throw Error('run_at is required for once schedule');
-    const ts=Date.parse(raw);
-    if(Number.isNaN(ts))throw Error('Invalid run_at timestamp');
+    const ts=parseOnceTimestamp(raw,tzOffset);
     return new Date(ts).toISOString();
   }
   if(kind==='interval'){
@@ -35,7 +59,6 @@ export function computeNextRunAt(spec,nowMs=Date.now()){
     return new Date(nowMs+mins*60_000).toISOString();
   }
   const {hh,mm}=parseTimeOfDay(spec.time_of_day);
-  const tzOffset=parseTzOffset(spec.tz_offset_minutes,-480);
   // JS getTimezoneOffset(): UTC - local in minutes (UTC+8 => -480).
   const localNow=new Date(nowMs-tzOffset*60_000);
   const y=localNow.getUTCFullYear(),m=localNow.getUTCMonth(),d=localNow.getUTCDate();
@@ -180,14 +203,17 @@ export class ScheduledTaskStore{
       if(!Number.isSafeInteger(weekday)||weekday<0||weekday>6)throw Error('weekday must be 0..6');
     }else if(schedule_kind==='once'){
       run_at=input.run_at??existing?.next_run_at;
-      if(typeof run_at!=='string'||!run_at.trim()||Number.isNaN(Date.parse(run_at)))throw Error('Valid run_at timestamp is required');
-      if(requireFutureOnce&&Date.parse(run_at)<now-60_000)throw Error('run_at must not be in the past');
+      const parsedMs=parseOnceTimestamp(run_at,tz_offset_minutes);
+      if(requireFutureOnce&&parsedMs<now-60_000)throw Error('run_at must not be in the past');
+      run_at=new Date(parsedMs).toISOString();
     }
     return {schedule_kind,interval_minutes,time_of_day,weekday,tz_offset_minutes,run_at};
   }
 
   create(input,{now=Date.now()}={}){
     if(!input||typeof input!=='object'||Array.isArray(input))throw Error('Invalid scheduled task input');
+    const existingCount=this.db.prepare('SELECT COUNT(*) AS c FROM scheduled_tasks').get()?.c||0;
+    if(existingCount>=MAX_TASKS_PER_USER)throw Error(`Maximum scheduled task limit (${MAX_TASKS_PER_USER}) reached`);
     const allowed=new Set(['name','prompt','schedule_kind','interval_minutes','time_of_day','weekday','run_at','tz_offset_minutes','model','conversation_id','notify_mode','push_enabled','enabled']);
     if(Object.keys(input).some(k=>!allowed.has(k)))throw Error('Unexpected scheduled task field');
     const name=typeof input.name==='string'?input.name.trim():'';
@@ -399,16 +425,23 @@ export class TaskScheduler{
           return false;
         })
         :null;
+      const taskTimeout=AbortSignal.timeout(300_000);
+      const taskSignal=signal?AbortSignal.any([signal,taskTimeout]):taskTimeout;
       const turn=await this.agent.replyStream(userPrompt,task.conversation_id,{
-        signal,
+        signal:taskSignal,
         requestId:run.id,
         model:task.model||null,
+        reasoningEffort:'medium',
+        disabledTools:['schedule_create','schedule_update','schedule_delete','propose_archive_card'],
+        disableArchiveAdvisor:true,
+        disableVisualWidgets:true,
         context,
         skipPersistIf
       });
       if(turn?.skipped){
         const isDup=turn.skip_reason==='all_items_already_known'||turn.skip_reason==='same_content_already_delivered'||turn.skip_reason==='duplicate';
         const cleanPreview=String(turn.assistant||'').replace(NO_NEW_UPDATE_RE,'').trim()||(isDup?'检索结果均与已知内容重复，已自动静默跳过':'暂无新增动态，已静默跳过');
+        if(!this.taskStore.getRun(run.id))return {task:null,run:null,deleted_during_run:true};
         return this.taskStore.finishRun(run.id,{
           status:'success',
           turnId:null,
@@ -420,18 +453,24 @@ export class TaskScheduler{
       }
       let pushStatus='',pushSummary='',pushResult=null;
       if(this.pushService){
-        pushResult=await this.pushService.dispatchProactivePush({
-          task,
-          runId:run.id,
-          turn,
-          title:task.name,
-          body:turn?.assistant||'',
-          allowDuplicate:task.notify_mode==='always'&&trigger==='manual',
-          pushExternal:task.push_enabled!==false,
-          now:Date.now()
-        });
-        ({pushStatus,pushSummary}=summarizePushOutcome(pushResult));
+        try{
+          pushResult=await this.pushService.dispatchProactivePush({
+            task,
+            runId:run.id,
+            turn,
+            title:task.name,
+            body:turn?.assistant||'',
+            allowDuplicate:task.notify_mode==='always'&&trigger==='manual',
+            pushExternal:task.push_enabled!==false,
+            now:Date.now()
+          });
+          ({pushStatus,pushSummary}=summarizePushOutcome(pushResult));
+        }catch(pushErr){
+          pushStatus='failed';
+          pushSummary=`推送发送异常：${String(pushErr?.message||'unknown').slice(0,120)}`;
+        }
       }
+      if(!this.taskStore.getRun(run.id))return {task:null,run:null,deleted_during_run:true};
       const finished=this.taskStore.finishRun(run.id,{
         status:'success',
         turnId:turn?.id??null,
@@ -442,7 +481,7 @@ export class TaskScheduler{
       });
       return {...finished,...(pushResult?{push:pushResult}:{})};
     }catch(error){
-      if(claimed?.run?.id){
+      if(claimed?.run?.id&&this.taskStore.getRun(claimed.run.id)){
         try{
           return this.taskStore.finishRun(claimed.run.id,{
             status:'failed',
@@ -492,15 +531,22 @@ export class TaskScheduler{
   registerCapabilities(registry){
     registry.register({
       name:'schedule_list',
-      description:'List all user scheduled tasks in chat, including schedule configuration, enabled state, next run time, and last execution status.',
+      description:'List user scheduled tasks (schedule config, enabled state, next run time, last status).',
       category:'schedule',
+      parallelSafe:true,
       keywords:['定时任务','提醒','计划任务','查看定时','schedule','timer','cron','reminder','tasks'],
-      parameters:{type:'object',properties:{},additionalProperties:false},
-      handler:()=>({tasks:this.taskStore.list()})
+      parameters:{type:'object',properties:{limit:{type:'integer',minimum:1,maximum:50}},additionalProperties:false},
+      handler:({limit=25}={})=>{
+        const all=this.taskStore.list({limit});
+        return {
+          count:all.length,
+          tasks:all.map(t=>({...t,prompt:t.prompt.length>300?t.prompt.slice(0,300)+'…':t.prompt}))
+        };
+      }
     });
     registry.register({
       name:'schedule_create',
-      description:'Create a scheduled task that automatically runs in chat at a specified time or interval and delivers proactive pushes with global cross-channel deduplication. Supports once (run_at ISO string), interval (interval_minutes 1-10080), daily (time_of_day HH:MM), and weekly (weekday 0=Sun..6=Sat + time_of_day HH:MM). Use notify_mode="on_change" whenever the user wants to monitor/watch news or updates so it stays silent when nothing new happened; use notify_mode="always" for regular daily reminders/check-ins.',
+      description:'Create a scheduled task in chat with proactive push deduplication. Supports once (run_at ISO string), interval (interval_minutes 1-10080), daily (time_of_day HH:MM), weekly (weekday 0=Sun..6=Sat + time_of_day). tz_offset_minutes is UTC-local minutes (default -480 for UTC+8). Use notify_mode="on_change" for monitoring/news; "always" for fixed reminders.',
       category:'schedule',
       keywords:['定时任务','创建定时','设置提醒','每天','每周','定期','监听','新闻','推送','schedule','cron','timer','reminder','monitor','watch'],
       parameters:{
@@ -510,12 +556,12 @@ export class TaskScheduler{
           prompt:{type:'string',minLength:1,maxLength:2000},
           schedule_kind:{type:'string',enum:['once','interval','daily','weekly']},
           interval_minutes:{type:'integer',minimum:1,maximum:10080},
-          time_of_day:{type:'string',minLength:5,maxLength:5},
+          time_of_day:{type:'string',minLength:4,maxLength:5},
           weekday:{type:'integer',minimum:0,maximum:6},
           run_at:{type:'string',minLength:10,maxLength:64},
           tz_offset_minutes:{type:'integer',minimum:-840,maximum:840},
-          notify_mode:{type:'string',enum:['always','on_change'],description:'"on_change" for news/monitoring tasks (silent skip when no new update or duplicate); "always" for fixed daily/weekly reminders.'},
-          push_enabled:{type:'boolean',description:'Whether to also push via configured external channels when user is offline (default true).'},
+          notify_mode:{type:'string',enum:['always','on_change']},
+          push_enabled:{type:'boolean'},
           enabled:{type:'boolean'}
         },
         required:['name','prompt','schedule_kind'],
@@ -527,7 +573,7 @@ export class TaskScheduler{
     });
     registry.register({
       name:'schedule_update',
-      description:'Update, pause, or resume an existing scheduled task by id, including switching notify_mode ("always" vs "on_change") or push_enabled.',
+      description:'Update, pause, or resume an existing scheduled task by id (including notify_mode or push_enabled).',
       category:'schedule',
       keywords:['定时任务','修改定时','暂停定时','启用定时','更新提醒','监听','推送','schedule','update','pause','resume'],
       parameters:{
@@ -538,7 +584,7 @@ export class TaskScheduler{
           prompt:{type:'string',minLength:1,maxLength:2000},
           schedule_kind:{type:'string',enum:['once','interval','daily','weekly']},
           interval_minutes:{type:'integer',minimum:1,maximum:10080},
-          time_of_day:{type:'string',minLength:5,maxLength:5},
+          time_of_day:{type:'string',minLength:4,maxLength:5},
           weekday:{type:'integer',minimum:0,maximum:6},
           run_at:{type:'string',minLength:10,maxLength:64},
           tz_offset_minutes:{type:'integer',minimum:-840,maximum:840},
@@ -571,19 +617,23 @@ export class TaskScheduler{
       name:'schedule_runs',
       description:'View recent execution records (status, timestamps, duration, output preview, errors) of a scheduled task by task_id.',
       category:'schedule',
+      parallelSafe:true,
       keywords:['定时任务','执行记录','运行历史','任务日志','schedule','runs','history','logs'],
       parameters:{
         type:'object',
         properties:{
           task_id:{type:'string',minLength:1,maxLength:64},
-          limit:{type:'integer',minimum:1,maximum:100}
+          limit:{type:'integer',minimum:1,maximum:50}
         },
         required:['task_id'],
         additionalProperties:false
       },
-      handler:({task_id,limit=20})=>({
+      handler:({task_id,limit=10})=>({
         task:this.taskStore.get(task_id),
-        runs:this.taskStore.runs(task_id,{limit})
+        runs:this.taskStore.runs(task_id,{limit}).map(r=>({
+          ...r,
+          output_preview:r.output_preview&&r.output_preview.length>600?r.output_preview.slice(0,600)+'…':r.output_preview
+        }))
       })
     });
     return registry;
