@@ -982,10 +982,12 @@ function createMessage(role,text,turnId=null,createdAt=null,contentBlocks=[],rev
       openFragmentEditor({text:selected||text,source_role:role,source_turn_id:turnId});
     }));
   }
-  if(role==='assistant'&&turnId&&text&&reviewFollowup&&workspaceScene?.startsWith('review:')){
+  if(role==='assistant'&&turnId&&text&&workspaceScene?.startsWith('review:')){
     actions.append(makeButton('留存这次回顾','message-action message-action-chip',()=>openFragmentEditor({text,source_role:'assistant',source_turn_id:turnId,record_kind:'review'})));
-    const followup=makeButton('如果你愿意，整理成一次小尝试','message-action message-action-chip review-followup-action',()=>{followup.disabled=true;sendMessage('我们把刚才认可的方向整理成一次小尝试吧。');});
-    actions.append(followup);
+    if(reviewFollowup){
+      const followup=makeButton('如果你愿意，整理成一次小尝试','message-action message-action-chip review-followup-action',()=>{followup.disabled=true;sendMessage('我们把刚才认可的方向整理成一次小尝试吧。');});
+      actions.append(followup);
+    }
   }
   if(role==='assistant'&&turnId&&text&&(workspaceScene?.startsWith('goal:')||workspaceScene?.startsWith('learning:'))){
     const type=workspaceScene.startsWith('goal:')?'action':'notes';
@@ -1347,10 +1349,12 @@ function buildMessageActions(role,bubble,text,turnId,reviewFollowup=false){
       openFragmentEditor({text:selected||text,source_role:role,source_turn_id:turnId});
     }));
   }
-  if(role==='assistant'&&turnId&&text&&reviewFollowup&&workspaceScene?.startsWith('review:')){
+  if(role==='assistant'&&turnId&&text&&workspaceScene?.startsWith('review:')){
     actions.append(makeButton('留存这次回顾','message-action message-action-chip',()=>openFragmentEditor({text,source_role:'assistant',source_turn_id:turnId,record_kind:'review'})));
-    const followup=makeButton('如果你愿意，整理成一次小尝试','message-action message-action-chip review-followup-action',()=>{followup.disabled=true;sendMessage('我们把刚才认可的方向整理成一次小尝试吧。');});
-    actions.append(followup);
+    if(reviewFollowup){
+      const followup=makeButton('如果你愿意，整理成一次小尝试','message-action message-action-chip review-followup-action',()=>{followup.disabled=true;sendMessage('我们把刚才认可的方向整理成一次小尝试吧。');});
+      actions.append(followup);
+    }
   }
   if(role==='assistant'&&turnId&&text&&(workspaceScene?.startsWith('goal:')||workspaceScene?.startsWith('learning:'))){
     const type=workspaceScene.startsWith('goal:')?'action':'notes';
