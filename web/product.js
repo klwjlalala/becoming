@@ -231,15 +231,23 @@ function bindPorch() {
   });
 }
 
+function restoreCreateTriggers(form, focus = false) {
+  const actionName = form?.id === 'goal-create-form' ? 'new-goal' : 'new-learning';
+  stage.querySelectorAll(`[data-action="${actionName}"]`).forEach(btn => { btn.hidden = false; });
+  if (focus) {
+    const trigger = form?._triggerButton?.isConnected
+      ? form._triggerButton
+      : (stage.querySelector(`.mod-section-bar [data-action="${actionName}"]`) || stage.querySelector(`[data-action="${actionName}"]`));
+    trigger?.focus?.();
+  }
+  if (form) form._triggerButton = null;
+}
+
 function cancelCreate(form) {
   if (!form || form.querySelector('[type=submit]')?.disabled) return;
   form.reset();
   form.hidden = true;
-  const trigger = stage.querySelector(`[data-action="${form.id === 'goal-create-form' ? 'new-goal' : 'new-learning'}"]`) || form.previousElementSibling;
-  if (trigger) {
-    trigger.hidden = false;
-    trigger.focus?.();
-  }
+  restoreCreateTriggers(form, true);
 }
 
 /* ---------- Navigation & Chat Switching ---------- */
@@ -1046,8 +1054,7 @@ async function createGoal(event) {
     const { goal } = await api('/api/goals', { method: 'POST', body: json({ text }) });
     form.reset();
     form.hidden = true;
-    const trigger = stage.querySelector('[data-action="new-goal"]');
-    if (trigger) trigger.hidden = false;
+    restoreCreateTriggers(form, false);
     state.justCreatedGoalId = goal.id;
     await loadFutureOverview();
     toast('目标已创建', {
@@ -1898,8 +1905,7 @@ async function createLearning(event) {
     state.justCreatedLearningId = record.id;
     form.reset();
     form.hidden = true;
-    const trigger = stage.querySelector('[data-action="new-learning"]');
-    if (trigger) trigger.hidden = false;
+    restoreCreateTriggers(form, false);
     renderLearningList();
     toast('学习主题已创建', {
       tone: 'success',
@@ -3648,6 +3654,7 @@ stage.addEventListener('click', event => {
     const form = $(action === 'new-goal' ? 'goal-create-form' : 'learning-create-form');
     if (form) {
       form.hidden = false;
+      form._triggerButton = button;
       button.hidden = true;
       form.querySelector('input')?.focus();
     }
