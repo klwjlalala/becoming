@@ -512,6 +512,7 @@ def run_practice_audio_case(browser, base):
         page.evaluate("() => { let now = Date.now(); Date.now = () => now; window.advanceTestClock = ms => { now += ms; }; }")
         before_calls = len(Gateway.requests)
         page.locator('[data-mode="breathing"]').click()
+        page.locator("#practice-more-settings summary").click()
         expect(page.locator("#practice-sound")).to_be_checked()
         expect(page.locator("#practice-rhythm")).not_to_be_checked()
         page.locator("#practice-rhythm").check()
@@ -531,6 +532,7 @@ def run_practice_audio_case(browser, base):
         page.locator('[data-mode="reset"]').click()
         expect(page.locator("#practice-duration")).to_have_value("120")
         expect(page.locator("#practice-guide")).to_be_visible()
+        page.locator("#practice-more-settings summary").click()
         page.locator("#practice-sound").uncheck()
         count = page.evaluate("window.practiceTones.length")
         page.locator("#practice-start").click()
@@ -539,6 +541,7 @@ def run_practice_audio_case(browser, base):
         assert page.evaluate("window.practiceTones.length") == count
         page.locator("#practice-cancel").click()
         page.reload()
+        page.locator("#practice-more-settings summary").click()
         expect(page.locator("#practice-sound")).not_to_be_checked()
         assert len(Gateway.requests) == before_calls
         assert not errors, errors
@@ -608,6 +611,7 @@ def run_immersive_case(browser, base):
         page.goto(base + "/?section=now")
         page.evaluate("() => { let now = Date.now(); Date.now = () => now; window.advanceTestClock = ms => { now += ms; }; }")
         page.locator('[data-mode="breathing"]').click()
+        page.locator("#practice-more-settings summary").click()
         page.locator("#practice-pattern").select_option("box")
         page.locator("#practice-ambience").select_option("rain")
         page.locator("#practice-start").click()
