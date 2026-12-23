@@ -608,7 +608,13 @@ async function loadFutureOverview({ silent = false } = {}) {
     const overview = normalizeFutureOverview(raw);
     state.futureOverview = overview;
     state.compass = overview.compass;
-    state.compassDraft = overview.dimensions.map(x => ({ ...x }));
+    state.compassDraft = overview.dimensions.map(({ id, name, aspiration, current, note }) => ({
+      id,
+      name,
+      aspiration: aspiration ?? null,
+      current: current ?? null,
+      note: typeof note === 'string' ? note : ''
+    }));
     renderFutureCounts();
     renderFutureNextPane();
     renderFutureGoalsList();
@@ -1168,12 +1174,25 @@ async function saveCompassDraft() {
     return;
   }
   try {
-    state.compass = await api('/api/life-compass', { method: 'PUT', body: json({ dimensions: state.compassDraft }) });
+    const dimensions = state.compassDraft.map(({ id, name, aspiration, current, note }) => ({
+      id,
+      name,
+      aspiration: aspiration ?? null,
+      current: current ?? null,
+      note: typeof note === 'string' ? note : ''
+    }));
+    state.compass = await api('/api/life-compass', { method: 'PUT', body: json({ dimensions }) });
     if (state.futureOverview) {
       state.futureOverview.compass = { ...state.futureOverview.compass, ...state.compass };
       state.futureOverview.dimensions = state.compass.dimensions;
     }
-    state.compassDraft = state.compass.dimensions.map(x => ({ ...x }));
+    state.compassDraft = state.compass.dimensions.map(({ id, name, aspiration, current, note }) => ({
+      id,
+      name,
+      aspiration: aspiration ?? null,
+      current: current ?? null,
+      note: typeof note === 'string' ? note : ''
+    }));
     if (indicator?.isConnected) setSaveIndicator(indicator, 'saved', '已自动保存');
     renderFutureGoalsList();
   } catch {
