@@ -432,7 +432,7 @@ export class TaskScheduler{
         requestId:run.id,
         model:task.model||null,
         reasoningEffort:'medium',
-        disabledTools:['schedule_create','schedule_update','schedule_delete','propose_archive_card'],
+        disabledTools:['schedule_create','schedule_update','schedule_delete','propose_archive_card','log_activity_checkin'],
         disableArchiveAdvisor:true,
         disableVisualWidgets:true,
         context,

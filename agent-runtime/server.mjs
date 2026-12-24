@@ -1,4 +1,5 @@
 import {createServer} from 'node:http';
+import {timingSafeEqual} from 'node:crypto';
 import {createReadStream,readFileSync,mkdirSync} from 'node:fs';
 import {resolve,dirname,join} from 'node:path';
 import {Gateway} from './agent.mjs';
@@ -6,8 +7,19 @@ import {AuthStore,RateLimiter,parseCookie} from './auth.mjs';
 import {UserRuntimeManager,buildUserRuntime} from './user-runtime.mjs';
 import {PUSH_CHANNEL_KINDS} from './push.mjs';
 import {filterPastSnapshot,parsePastRange} from './past.mjs';
+import {formatDateKey,isValidDateKey} from './desktop-activity.mjs';
 
 const trustProxy=process.env.BECOMING_TRUST_PROXY==='1';
+const desktopMode=process.env.BECOMING_DESKTOP_MODE==='1';
+const desktopToken=(process.env.BECOMING_DESKTOP_TOKEN||'').trim();
+const desktopTokenBuf=desktopToken?Buffer.from(desktopToken,'utf8'):null;
+function hasValidDesktopToken(req){
+  if(!desktopTokenBuf)return false;
+  const raw=req.headers['x-becoming-desktop-token'];
+  if(typeof raw!=='string'||!raw)return false;
+  const got=Buffer.from(raw,'utf8');
+  return got.length===desktopTokenBuf.length&&timingSafeEqual(got,desktopTokenBuf);
+}
 
 const port=Number(process.env.BECOMING_LOCAL_PORT||4310);
 const host='127.0.0.1:'+port;
@@ -22,7 +34,8 @@ if(publicOriginRaw){
 
 const path=resolve(process.env.BECOMING_LOCAL_DB||'data/agent-local.sqlite3');
 mkdirSync(dirname(path),{recursive:true});
-const gateway=new Gateway(process.env.BECOMING_GATEWAY||'http://127.0.0.1:8000');
+const gatewayToken=(process.env.BECOMING_GATEWAY_TOKEN||'').trim()||null;
+const gateway=new Gateway(process.env.BECOMING_GATEWAY||'http://127.0.0.1:8000',{token:gatewayToken});
 const memoryMode=process.env.BECOMING_MEMORY_MODE||'lexical';
 if(!['lexical','semantic','historical','improved'].includes(memoryMode))throw Error('Invalid memory mode');
 const enableLongMemory=process.env.BECOMING_ENABLE_LONG_MEMORY!=='0';
@@ -52,7 +65,8 @@ if(authEnabled){
     memoryMode,
     enableLongMemory,
     enableEmbeddings,
-    enablePersonalUnderstanding
+    enablePersonalUnderstanding,
+    allowLocalWorkspace:desktopMode&&!authEnabled
   });
 }
 
@@ -79,6 +93,7 @@ const publicAssets=new Map([
   ['/app.js',['text/javascript; charset=utf-8','app.js']],
   ['/product.js',['text/javascript; charset=utf-8','product.js']],
   ['/login.js',['text/javascript; charset=utf-8','login.js']],
+  ['/desktop-quick.js',['text/javascript; charset=utf-8','desktop-quick.js']],
   ['/motion.js',['application/javascript; charset=utf-8','motion.js']],
   ['/style.css',['text/css; charset=utf-8','style.css']],
   ['/modules.css',['text/css; charset=utf-8','modules.css']]
@@ -424,8 +439,17 @@ const server=createServer(async(req,res)=>{
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});
     return res.end(readFileSync(new URL('../web/index.html',import.meta.url)));
   }
+  if(req.method==='GET'&&p==='/desktop-quick'){
+    if(authEnabled&&!currentUser){
+      res.writeHead(302,{Location:'/login','Cache-Control':'no-store'});
+      return res.end();
+    }
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});
+    return res.end(readFileSync(new URL('../web/desktop-quick.html',import.meta.url)));
+  }
 
   const validProductMutation=()=>req.headers.origin===expectedOrigin&&(req.method==='DELETE'||req.headers['content-type']?.startsWith('application/json'));
+  const validDesktopMutation=()=>validProductMutation()||(hasValidDesktopToken(req)&&(req.method==='DELETE'||req.headers['content-type']?.startsWith('application/json')));
 
   if(req.method==='GET'&&p==='/api/auth/me'){
     return json(res,200,{
@@ -468,7 +492,7 @@ const server=createServer(async(req,res)=>{
   }
 
   const runtime=authEnabled?runtimeManager.get(currentUser.id):defaultRuntime;
-  const {store,assetStore,memory,understanding,growth,taskStore,archiveStore,pushService,compactor,agent,scheduler}=runtime;
+  const {store,assetStore,memory,understanding,growth,taskStore,archiveStore,pushService,compactor,companionStore,agent,scheduler}=runtime;
 
   if(req.method==='GET'&&p.startsWith('/api/assets/')){
     const id=p.slice('/api/assets/'.length);
@@ -939,6 +963,126 @@ const server=createServer(async(req,res)=>{
         :json(res,404,{error:'Archive card not found'});
     }
   }
+  if(p==='/api/desktop/status'&&req.method==='GET'){
+    try{
+      const settings=companionStore.getSettings();
+      const today=companionStore.summarizeDay({includeTimeline:false,growthStore:growth.store});
+      return json(res,200,{desktop_mode:desktopMode,allow_local_workspace:companionStore.allowLocalWorkspace,settings,today});
+    }catch(error){
+      return json(res,500,{error:error?.message||'Unable to load desktop companion status'});
+    }
+  }
+  if(p==='/api/desktop/settings'&&req.method==='PATCH'){
+    if(!validDesktopMutation())return json(res,403,{error:'Invalid request origin'});
+    try{
+      const updated=companionStore.updateSettings(await body(req,32000));
+      return json(res,200,{settings:updated});
+    }catch(error){
+      return json(res,400,{error:error?.message||'Unable to update desktop settings'});
+    }
+  }
+  if(p==='/api/desktop/activity/ingest'&&req.method==='POST'){
+    const allowed=desktopTokenBuf
+      ?(hasValidDesktopToken(req)&&req.headers['content-type']?.startsWith('application/json'))
+      :validProductMutation();
+    if(!allowed)return json(res,403,{error:'Invalid desktop bridge authorization'});
+    try{
+      const result=companionStore.recordSession(await body(req,16000));
+      return json(res,result.recorded?201:200,result);
+    }catch(error){
+      return json(res,400,{error:error?.message||'Unable to record desktop activity'});
+    }
+  }
+  if(p==='/api/desktop/activity/checkin'&&req.method==='POST'){
+    if(!validDesktopMutation())return json(res,403,{error:'Invalid request origin'});
+    try{
+      const result=companionStore.logManualCheckin(await body(req,16000));
+      return json(res,result.recorded?201:200,result);
+    }catch(error){
+      return json(res,400,{error:error?.message||'Unable to log manual check-in'});
+    }
+  }
+  if(p==='/api/desktop/activity/summary'&&req.method==='GET'){
+    try{
+      const dateParam=url.searchParams.get('date')||null;
+      if(dateParam&&!isValidDateKey(dateParam))return json(res,400,{error:'Invalid date parameter'});
+      const includeTimeline=url.searchParams.get('timeline')!=='0';
+      return json(res,200,{summary:companionStore.summarizeDay({dateKey:dateParam,includeTimeline,growthStore:growth.store})});
+    }catch(error){
+      return json(res,400,{error:error?.message||'Unable to load activity summary'});
+    }
+  }
+  if(p==='/api/desktop/activity/day'&&req.method==='DELETE'){
+    if(!validDesktopMutation())return json(res,403,{error:'Invalid request origin'});
+    try{
+      const dateParam=url.searchParams.get('date')||null;
+      if(dateParam&&!isValidDateKey(dateParam))return json(res,400,{error:'Invalid date parameter'});
+      const deleted=companionStore.clearDay(dateParam);
+      return json(res,200,{deleted});
+    }catch(error){
+      return json(res,400,{error:error?.message||'Unable to clear day activity'});
+    }
+  }
+  const desktopActivityMatch=p.match(/^\/api\/desktop\/activity\/([0-9a-f-]{36})$/i);
+  if(desktopActivityMatch&&req.method==='DELETE'){
+    if(!validDesktopMutation())return json(res,403,{error:'Invalid request origin'});
+    return companionStore.deleteSession(desktopActivityMatch[1])
+      ?json(res,200,{deleted:true})
+      :json(res,404,{error:'Activity session not found'});
+  }
+  if(p==='/api/desktop/workspace/recent'&&req.method==='GET'){
+    if(!companionStore.allowLocalWorkspace)return json(res,403,{error:'Local workspace scanning is only available in desktop mode'});
+    try{
+      const hours=Number(url.searchParams.get('hours')||24);
+      return json(res,200,companionStore.scanAuthorizedWorkspaces({hours}));
+    }catch(error){
+      return json(res,400,{error:error?.message||'Unable to scan authorized workspaces'});
+    }
+  }
+  if(p==='/api/desktop/goal-plan/adopt'&&req.method==='POST'){
+    if(!validDesktopMutation())return json(res,403,{error:'Invalid request origin'});
+    let createdGoal=null;
+    try{
+      const payload=await body(req,32000);
+      const title=typeof payload?.goal_title==='string'?payload.goal_title.trim().slice(0,120):'';
+      if(!title)return json(res,400,{error:'goal_title is required'});
+      const motivation=typeof payload?.motivation==='string'?payload.motivation.trim().slice(0,200):'';
+      const firstStep=typeof payload?.today_first_step?.text==='string'?payload.today_first_step.text.trim().slice(0,180):'';
+      const extraActions=Array.isArray(payload?.actions)
+        ?payload.actions.filter(a=>typeof a==='string'&&a.trim()).map(a=>a.trim().slice(0,180)).slice(0,6)
+        :[];
+      const settings=companionStore.getSettings();
+      const todayDate=formatDateKey(new Date(),settings.timezone);
+      createdGoal=growth.store.apply(growth.store.prepare('create_goal',{text:title,...(motivation?{motivation}:{})})).record;
+      const createdActions=[];
+      const seen=new Set();
+      if(firstStep){
+        seen.add(firstStep);
+        const rec=growth.store.apply(growth.store.prepare('create_action',{
+          goal_id:createdGoal.id,
+          text:firstStep,
+          due_date:todayDate,
+          pinned_today:true
+        })).record;
+        createdActions.push(rec);
+      }
+      for(const act of extraActions){
+        if(seen.has(act))continue;
+        seen.add(act);
+        const rec=growth.store.apply(growth.store.prepare('create_action',{
+          goal_id:createdGoal.id,
+          text:act
+        })).record;
+        createdActions.push(rec);
+      }
+      return json(res,201,{goal:createdGoal,actions:createdActions});
+    }catch(error){
+      if(createdGoal?.id){
+        try{growth.store.apply(growth.store.prepare('delete_item',{id:createdGoal.id}));}catch{}
+      }
+      return json(res,400,{error:error?.message||'Unable to adopt goal plan'});
+    }
+  }
   if(req.method==='POST'&&p==='/api/chat/stream'){
     if(req.headers.origin!==expectedOrigin||!req.headers['content-type']?.startsWith('application/json'))return json(res,403,{error:'Invalid request origin'});
     let input,requestId,context=null,selectedModel=null,chatStyle=null,reasoningEffort=null;
@@ -1010,3 +1154,8 @@ function shutdown(){
 }
 process.on('SIGINT',shutdown);
 process.on('SIGTERM',shutdown);
+if(process.env.BECOMING_PARENT_STDIN_WATCHDOG==='1'){
+  process.stdin.resume();
+  process.stdin.on('end',shutdown);
+  process.stdin.on('close',shutdown);
+}

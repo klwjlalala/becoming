@@ -818,6 +818,148 @@ function renderActionCardBlock(block){
   card.append(actions);
   return card;
 }
+function renderGoalPlanBlock(block){
+  if(!block||typeof block.goal_title!=='string'||!Array.isArray(block.milestones)||!block.milestones.length)return null;
+  const card=document.createElement('section');
+  card.className='goal-plan-card';
+
+  const header=document.createElement('header');
+  header.className='goal-plan-header';
+  const titleWrap=document.createElement('div');
+  const eyebrow=document.createElement('span');
+  eyebrow.className='goal-plan-eyebrow';
+  eyebrow.textContent='目标推进路线';
+  const h4=document.createElement('h4');
+  h4.className='goal-plan-title';
+  h4.textContent=block.goal_title;
+  titleWrap.append(eyebrow,h4);
+  const meta=document.createElement('div');
+  meta.className='goal-plan-meta';
+  if(block.horizon_label){
+    const pill=document.createElement('span');pill.className='goal-plan-pill';pill.textContent=block.horizon_label;meta.append(pill);
+  }
+  if(Number.isFinite(block.daily_minutes)){
+    const pill=document.createElement('span');pill.className='goal-plan-pill';pill.textContent=`每日 ${block.daily_minutes} 分钟`;meta.append(pill);
+  }
+  header.append(titleWrap,meta);
+  card.append(header);
+
+  if(block.rationale){
+    const p=document.createElement('p');p.className='goal-plan-rationale';p.textContent=block.rationale;card.append(p);
+  }
+
+  if(block.today_first_step&&typeof block.today_first_step.text==='string'){
+    const firstBox=document.createElement('div');
+    firstBox.className='goal-plan-first-step';
+    const top=document.createElement('div');
+    top.className='goal-plan-first-top';
+    const badge=document.createElement('span');
+    badge.className='goal-plan-first-badge';
+    badge.textContent=`今日第一步 · ${block.today_first_step.minutes||15} 分钟`;
+    top.append(badge);
+    const stepText=document.createElement('p');
+    stepText.className='goal-plan-first-text';
+    stepText.textContent=block.today_first_step.text;
+    firstBox.append(top,stepText);
+    if(block.today_first_step.fallback_2min){
+      const fb=document.createElement('p');
+      fb.className='goal-plan-fallback';
+      const fbTag=document.createElement('strong');
+      fbTag.textContent='2 分钟保底版：';
+      fb.append(fbTag,document.createTextNode(block.today_first_step.fallback_2min));
+      firstBox.append(fb);
+    }
+    card.append(firstBox);
+  }
+
+  const list=document.createElement('ol');
+  list.className='goal-plan-milestones';
+  for(const m of block.milestones){
+    const li=document.createElement('li');
+    li.className='goal-plan-stage';
+    const stageHead=document.createElement('div');
+    stageHead.className='goal-plan-stage-head';
+    const stTag=document.createElement('span');stTag.className='goal-plan-stage-tag';stTag.textContent=m.stage||'阶段';
+    const stTitle=document.createElement('strong');stTitle.textContent=m.title||'';
+    stageHead.append(stTag,stTitle);
+    li.append(stageHead);
+    if(m.deliverable){
+      const deliv=document.createElement('p');deliv.className='goal-plan-deliverable';deliv.textContent='阶段成果：'+m.deliverable;li.append(deliv);
+    }
+    if(Array.isArray(m.actions)&&m.actions.length){
+      const ul=document.createElement('ul');ul.className='goal-plan-actions-list';
+      for(const act of m.actions){
+        const ali=document.createElement('li');ali.textContent=act;ul.append(ali);
+      }
+      li.append(ul);
+    }
+    list.append(li);
+  }
+  card.append(list);
+
+  if(Array.isArray(block.obstacles)&&block.obstacles.length){
+    const obsBox=document.createElement('div');obsBox.className='goal-plan-obstacles';
+    const obsTitle=document.createElement('span');obsTitle.className='goal-plan-sublabel';obsTitle.textContent='常见阻力与预案';
+    obsBox.append(obsTitle);
+    const obsGrid=document.createElement('div');obsGrid.className='goal-plan-obs-grid';
+    for(const o of block.obstacles){
+      const item=document.createElement('div');item.className='goal-plan-obs-item';
+      const r=document.createElement('strong');r.textContent=o.risk||'';
+      const c=document.createElement('p');c.textContent=o.countermeasure||'';
+      item.append(r,c);obsGrid.append(item);
+    }
+    obsBox.append(obsGrid);
+    card.append(obsBox);
+  }
+
+  const adoptKey='becoming-adopted-goal-plans';
+  const readAdopted=()=>{try{const a=JSON.parse(localStorage.getItem(adoptKey)||'[]');return new Set(Array.isArray(a)?a:[]);}catch{return new Set();}};
+  const markAdopted=id=>{if(!id)return;try{const s=readAdopted();s.add(id);localStorage.setItem(adoptKey,JSON.stringify([...s].slice(-80)));}catch{}};
+  const alreadyAdopted=Boolean(block.plan_id&&readAdopted().has(block.plan_id));
+
+  const footer=document.createElement('div');
+  footer.className='goal-plan-footer';
+  const note=document.createElement('span');
+  note.className='goal-plan-footer-note';
+  note.textContent=alreadyAdopted?'已写入「未来 · 目标」与今日行动':'尚未写入目标库，确认后自动创建目标与今日行动';
+  const adoptBtn=document.createElement('button');
+  adoptBtn.type='button';
+  adoptBtn.className='goal-plan-adopt-btn'+(alreadyAdopted?' is-adopted':'');
+  adoptBtn.textContent=alreadyAdopted?'已写入「未来 · 目标」':'采纳并创建目标与今日行动';
+  adoptBtn.disabled=alreadyAdopted;
+  adoptBtn.addEventListener('click',async()=>{
+    if(adoptBtn.disabled)return;
+    adoptBtn.disabled=true;
+    adoptBtn.textContent='正在写入…';
+    try{
+      const stageActions=block.milestones[0]?.actions?.slice(0,3)||[];
+      const res=await rawApi('/api/desktop/goal-plan/adopt',{
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({
+          goal_title:block.goal_title,
+          motivation:block.motivation||block.rationale||'',
+          today_first_step:block.today_first_step||null,
+          actions:stageActions
+        })
+      });
+      markAdopted(block.plan_id);
+      adoptBtn.textContent='已写入「未来 · 目标」';
+      adoptBtn.classList.add('is-adopted');
+      note.textContent=`已创建目标「${res.goal?.text||block.goal_title}」及 ${res.actions?.length||0} 条行动`;
+      toast('已将目标与今日第一步写入「未来」',{tone:'success'});
+      window.dispatchEvent(new CustomEvent('becoming:goal-created',{detail:{goal:res.goal}}));
+      void refreshCompanionPulse();
+    }catch(error){
+      adoptBtn.disabled=false;
+      adoptBtn.textContent='采纳并创建目标与今日行动';
+      toast(error?.message||'写入目标失败',{tone:'error'});
+    }
+  });
+  footer.append(note,adoptBtn);
+  card.append(footer);
+  return card;
+}
 function renderContentBlocks(container,blocks=[]){
   for(const block of blocks){
     if(!block||typeof block!=='object')continue;
@@ -831,6 +973,8 @@ function renderContentBlocks(container,blocks=[]){
       const grid=renderCardGridBlock(block);if(grid)container.append(grid);
     }else if(block.type==='action_card'){
       const actionCard=renderActionCardBlock(block);if(actionCard)container.append(actionCard);
+    }else if(block.type==='goal_plan'){
+      const goalPlan=renderGoalPlanBlock(block);if(goalPlan)container.append(goalPlan);
     }else if(block.type==='image'){
       const src=typeof block.asset_id==='string'?'/api/assets/'+encodeURIComponent(block.asset_id):(typeof block.src==='string'&&block.src.startsWith('/api/assets/')?block.src:null);
       if(!src)continue;
@@ -1667,7 +1811,11 @@ const TOOL_STATUS_LABELS={
   schedule_update:'更新定时任务…',
   schedule_delete:'删除定时任务…',
   schedule_runs:'查看执行记录…',
-  push_channels_status:'查看推送渠道…'
+  push_channels_status:'查看推送渠道…',
+  today_activity_summary:'回顾今日活动与进展…',
+  log_activity_checkin:'记录今日活动打卡…',
+  goal_execution_plan:'拆解目标推进路线…',
+  workspace_recent_work:'查看授权项目近期进展…'
 };
 function normalizeReasoningMarkdown(raw){
   return String(raw||'')
@@ -4767,6 +4915,466 @@ async function checkInitialExplorations(){
 }
 window.addEventListener('becoming:schedule-updated',()=>void refreshScheduleBadge());
 
+const COMPANION_CAT_COLORS={
+  coding:'#1677ff',
+  writing:'#6366f1',
+  reading:'#0891b2',
+  research:'#0ea5e9',
+  communication:'#f59e0b',
+  design:'#ec4899',
+  planning:'#10b981',
+  media:'#8b5cf6',
+  life:'#22c55e',
+  other:'#94a3b8'
+};
+let companionState={desktopMode:false,allowLocalWorkspace:false,settings:{tracking_enabled:true,workspace_roots:[],blocked_apps:[]},summary:null};
+let companionLoadSeq=0;
+let companionMutating=false;
+
+function formatMinutesBrief(mins){
+  const m=Math.max(0,Math.round(Number(mins)||0));
+  if(m<60)return `${m} 分钟`;
+  const h=Math.floor(m/60),rem=m%60;
+  return rem?`${h}h ${rem}m`:`${h} 小时`;
+}
+
+function updateCompanionPulseUI(){
+  const pill=$('companion-pulse-pill'),dot=$('companion-pulse-dot'),text=$('companion-pulse-text');
+  if(!pill||!text)return;
+  const enabled=companionState.settings?.tracking_enabled!==false;
+  const mins=companionState.summary?.total_active_minutes||0;
+  pill.classList.toggle('is-paused',!enabled);
+  pill.classList.toggle('is-desktop',Boolean(companionState.desktopMode||window.becomingDesktop?.isDesktop));
+  if(dot)dot.classList.toggle('is-paused',!enabled);
+  if(!enabled){
+    text.textContent='感知已暂停';
+  }else if(mins>0){
+    text.textContent=`今日 ${formatMinutesBrief(mins)}`;
+  }else{
+    text.textContent=(companionState.desktopMode||window.becomingDesktop?.isDesktop)?'桌面陪伴中':'今日动态';
+  }
+}
+
+async function refreshCompanionPulse(){
+  if($('companion-dialog')?.open){
+    return loadCompanionDialogData({silent:true});
+  }
+  try{
+    const data=await rawApi('/api/desktop/status');
+    companionState.desktopMode=Boolean(data.desktop_mode||window.becomingDesktop?.isDesktop);
+    companionState.allowLocalWorkspace=Boolean(data.allow_local_workspace);
+    companionState.settings=data.settings||companionState.settings;
+    const prevTimeline=companionState.summary?.timeline;
+    companionState.summary=data.today?(prevTimeline?{...data.today,timeline:prevTimeline}:data.today):null;
+    updateCompanionPulseUI();
+  }catch{}
+}
+
+function renderCompanionDialogContent(){
+  const summary=companionState.summary;
+  const settings=companionState.settings||{tracking_enabled:true,workspace_roots:[]};
+  const isElectron=Boolean(window.becomingDesktop?.isDesktop||companionState.desktopMode);
+  const badge=$('companion-mode-badge');
+  if(badge)badge.textContent=isElectron?(settings.tracking_enabled?'桌面陪伴 · 感知中':'桌面陪伴 · 已暂停'):(settings.tracking_enabled?'本地动态 · 运行中':'本地动态 · 已暂停');
+  const toggleBtn=$('companion-tracking-toggle');
+  if(toggleBtn)toggleBtn.textContent=settings.tracking_enabled?'暂停感知':'恢复感知';
+
+  if($('companion-stat-minutes'))$('companion-stat-minutes').textContent=formatMinutesBrief(summary?.total_active_minutes||0);
+  if($('companion-stat-longest')){
+    const longest=summary?.longest_focus_block;
+    $('companion-stat-longest').textContent=longest?`${longest.app_name} · ${longest.minutes}m`:'暂无';
+  }
+  if($('companion-stat-becoming')){
+    const b=summary?.becoming_activity;
+    const count=(b?.learning_touched?.length||0)+(b?.practices_completed_count||0)+(b?.goals?.completed_actions_today?.length||0);
+    $('companion-stat-becoming').textContent=`${count} 项`;
+  }
+
+  const catSection=$('companion-categories-section'),catList=$('companion-cat-list');
+  if(catSection&&catList){
+    catList.replaceChildren();
+    const cats=summary?.categories||[];
+    catSection.hidden=!cats.length;
+    for(const item of cats){
+      const row=document.createElement('div');row.className='companion-cat-row';
+      const head=document.createElement('div');head.className='companion-cat-head';
+      const label=document.createElement('span');label.textContent=item.label||item.category;
+      const val=document.createElement('span');val.textContent=`${formatMinutesBrief(item.minutes)} (${item.share_pct}%)`;
+      head.append(label,val);
+      const track=document.createElement('div');track.className='companion-cat-track';
+      const fill=document.createElement('div');fill.className='companion-cat-fill';
+      fill.style.width=`${Math.max(4,Math.min(100,item.share_pct||0))}%`;
+      fill.style.background=COMPANION_CAT_COLORS[item.category]||'#1677ff';
+      track.append(fill);
+      row.append(head,track);
+      catList.append(row);
+    }
+  }
+
+  const wsSection=$('companion-workspace-section');
+  if(wsSection)wsSection.hidden=!companionState.allowLocalWorkspace;
+  const wsList=$('companion-workspace-list');
+  if(wsList&&companionState.allowLocalWorkspace){
+    wsList.replaceChildren();
+    const roots=settings.workspace_roots||[];
+    if(!roots.length){
+      const empty=document.createElement('p');empty.className='companion-empty';empty.textContent='尚未授权本地项目文件夹';wsList.append(empty);
+    }else{
+      for(const root of roots){
+        const chip=document.createElement('div');chip.className='companion-ws-item';
+        const pathEl=document.createElement('code');pathEl.textContent=root;
+        const rmBtn=document.createElement('button');rmBtn.type='button';rmBtn.className='companion-ws-rm';rmBtn.textContent='移除';
+        rmBtn.addEventListener('click',async()=>{
+          if(companionMutating)return;
+          companionMutating=true;
+          rmBtn.disabled=true;
+          try{
+            const latestRoots=companionState.settings?.workspace_roots||[];
+            const next=latestRoots.filter(r=>r!==root);
+            const res=await rawApi('/api/desktop/settings',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({workspace_roots:next})});
+            companionState.settings=res.settings;
+            renderCompanionDialogContent();
+            toast('已移除授权目录',{tone:'success'});
+          }catch(e){toast(e.message||'操作失败',{tone:'error'});}
+          finally{companionMutating=false;}
+        });
+        chip.append(pathEl,rmBtn);
+        wsList.append(chip);
+      }
+    }
+  }
+
+  const cloudSection=$('companion-cloud-section');
+  if(cloudSection)cloudSection.hidden=!Boolean(window.becomingDesktop?.getCloudConfig);
+  if(window.becomingDesktop?.getCloudConfig){
+    void loadDesktopCloudUI();
+  }
+
+  const timelineEl=$('companion-timeline');
+  if(timelineEl){
+    timelineEl.replaceChildren();
+    const items=(summary?.timeline||[]).slice().reverse();
+    if(!items.length){
+      const empty=document.createElement('p');empty.className='companion-empty';
+      empty.textContent=isElectron?'今天还没有采集到桌面活动，切换几个窗口或手动补记一条即可看到时间轴。':'今天还没有活动记录。你可以上方手动补记线下/专注活动，或通过 Becoming 桌面助手自动感知。';
+      timelineEl.append(empty);
+    }else{
+      for(const item of items){
+        const row=document.createElement('div');row.className='companion-timeline-item';
+        const dot=document.createElement('span');dot.className='companion-tl-dot';
+        dot.style.background=COMPANION_CAT_COLORS[item.category]||'#1677ff';
+        const main=document.createElement('div');main.className='companion-tl-main';
+        const titleRow=document.createElement('div');titleRow.className='companion-tl-title';
+        const appSpan=document.createElement('strong');appSpan.textContent=item.app_name;
+        const catSpan=document.createElement('span');catSpan.className='companion-tl-cat';catSpan.textContent=item.category_label||item.category;
+        const durSpan=document.createElement('span');durSpan.className='companion-tl-dur';durSpan.textContent=formatMinutesBrief(item.minutes);
+        titleRow.append(appSpan,catSpan,durSpan);
+        main.append(titleRow);
+        if(item.window_title||item.note){
+          const sub=document.createElement('p');sub.className='companion-tl-sub';sub.textContent=item.window_title||item.note;main.append(sub);
+        }
+        const del=document.createElement('button');del.type='button';del.className='companion-tl-del';del.textContent='×';del.title='删除此条记录';del.setAttribute('aria-label','删除此条记录');
+        del.addEventListener('click',async()=>{
+          if(companionMutating)return;
+          companionMutating=true;
+          del.disabled=true;
+          try{
+            await rawApi('/api/desktop/activity/'+encodeURIComponent(item.id),{method:'DELETE'});
+            await loadCompanionDialogData();
+            toast('已删除记录',{tone:'success'});
+          }catch(e){toast(e.message||'删除失败',{tone:'error'});}
+          finally{companionMutating=false;}
+        });
+        row.append(dot,main,del);
+        timelineEl.append(row);
+      }
+    }
+  }
+}
+
+async function loadCompanionDialogData({silent=false}={}){
+  const seq=++companionLoadSeq;
+  try{
+    const [statusData,summaryData]=await Promise.all([
+      rawApi('/api/desktop/status'),
+      rawApi('/api/desktop/activity/summary?timeline=1')
+    ]);
+    if(seq!==companionLoadSeq)return;
+    companionState.desktopMode=Boolean(statusData.desktop_mode||window.becomingDesktop?.isDesktop);
+    companionState.allowLocalWorkspace=Boolean(statusData.allow_local_workspace);
+    companionState.settings=statusData.settings||companionState.settings;
+    companionState.summary=summaryData.summary||statusData.today||null;
+    updateCompanionPulseUI();
+    renderCompanionDialogContent();
+  }catch(e){
+    if(!silent)toast(e?.message||'加载今日动态失败',{tone:'error'});
+  }
+}
+
+async function openCompanionDialog(){
+  const dialog=$('companion-dialog');
+  if(!dialog)return;
+  if($('companion-workspace-manual'))$('companion-workspace-manual').hidden=true;
+  openDialog(dialog);
+  await loadCompanionDialogData();
+  $('companion-ask-today')?.focus({preventScroll:true});
+}
+
+async function switchToDefaultChatCleanly(){
+  if(state.busy){
+    toast('当前正在回复中，请稍候再发起',{tone:'warn'});
+    return false;
+  }
+  if(explorationId){
+    await exitExplorationSpa({targetSection:'chat',push:true,dispatchNav:false});
+  }else if(workspaceScene){
+    await selectChat(null,null);
+  }
+  $('global-chat-button')?.click();
+  await new Promise(r=>setTimeout(r,60));
+  return true;
+}
+
+async function triggerCompanionPrompt(promptText,{autoSend=true}={}){
+  const dialog=$('companion-dialog');
+  if(dialog?.open)closeDialog(dialog);
+  const ready=await switchToDefaultChatCleanly();
+  if(!ready)return;
+  if(autoSend){
+    if(state.busy){toast('当前正在回复中，请稍候',{tone:'warn'});return;}
+    void sendMessage(promptText);
+  }else if($('message')){
+    $('message').value=promptText;
+    resizeComposer();
+    $('message').focus();
+  }
+}
+
+$('companion-pulse-pill')?.addEventListener('click',()=>void openCompanionDialog());
+$('companion-close')?.addEventListener('click',()=>{if($('companion-dialog')?.open)closeDialog($('companion-dialog'));});
+$('companion-tracking-toggle')?.addEventListener('click',async()=>{
+  if(companionMutating)return;
+  const btn=$('companion-tracking-toggle');
+  const next=!(companionState.settings?.tracking_enabled!==false);
+  companionMutating=true;
+  if(btn)btn.disabled=true;
+  try{
+    let res;
+    if(window.becomingDesktop?.setTracking){
+      res=await window.becomingDesktop.setTracking(next);
+    }else{
+      res=await rawApi('/api/desktop/settings',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({tracking_enabled:next})});
+    }
+    if(res?.settings)companionState.settings=res.settings;
+    updateCompanionPulseUI();
+    renderCompanionDialogContent();
+    toast(next?'已恢复桌面活动感知':'已暂停桌面活动感知',{tone:'success'});
+  }catch(e){toast(e.message||'切换失败',{tone:'error'});}
+  finally{companionMutating=false;if(btn)btn.disabled=false;}
+});
+$('companion-ask-today')?.addEventListener('click',()=>{
+  void triggerCompanionPrompt('帮我看看我今天做了什么，结合我的记录做一个简洁真诚的今日复盘，并建议接下来最小的一步。',{autoSend:true});
+});
+$('companion-ask-plan')?.addEventListener('click',()=>{
+  void triggerCompanionPrompt('我想认真规划一个目标的达成路线，请你帮我拆解成阶段里程碑和今天就能开始的最小第一步：',{autoSend:false});
+});
+$('companion-checkin-form')?.addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(companionMutating)return;
+  const title=$('companion-checkin-title')?.value.trim();
+  const category=$('companion-checkin-category')?.value||'life';
+  const duration_minutes=Number($('companion-checkin-minutes')?.value||30);
+  if(!title)return;
+  const submitBtn=event.currentTarget.querySelector('[type=submit]');
+  companionMutating=true;
+  if(submitBtn)submitBtn.disabled=true;
+  try{
+    await rawApi('/api/desktop/activity/checkin',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title,category,duration_minutes})});
+    $('companion-checkin-title').value='';
+    await loadCompanionDialogData();
+    toast('已记入今日动态',{tone:'success'});
+  }catch(e){toast(e.message||'记录失败',{tone:'error'});}
+  finally{companionMutating=false;if(submitBtn)submitBtn.disabled=false;}
+});
+$('companion-pick-workspace')?.addEventListener('click',async()=>{
+  if(companionMutating)return;
+  if(window.becomingDesktop?.selectWorkspaceFolder){
+    companionMutating=true;
+    try{
+      const picked=await window.becomingDesktop.selectWorkspaceFolder();
+      if(!picked)return;
+      const roots=[...(companionState.settings?.workspace_roots||[])];
+      if(!roots.includes(picked))roots.push(picked);
+      const res=await rawApi('/api/desktop/settings',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({workspace_roots:roots})});
+      companionState.settings=res.settings;
+      renderCompanionDialogContent();
+      toast('已授权本地项目文件夹',{tone:'success'});
+    }catch(e){toast(e.message||'添加失败',{tone:'error'});}
+    finally{companionMutating=false;}
+    return;
+  }
+  const manual=$('companion-workspace-manual');
+  if(manual){manual.hidden=!manual.hidden;if(!manual.hidden)$('companion-workspace-path')?.focus();}
+});
+$('companion-workspace-manual')?.addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(companionMutating)return;
+  const input=$('companion-workspace-path');
+  const val=input?.value.trim();
+  if(!val)return;
+  const submitBtn=event.currentTarget.querySelector('[type=submit]');
+  companionMutating=true;
+  if(submitBtn)submitBtn.disabled=true;
+  try{
+    const roots=[...(companionState.settings?.workspace_roots||[])];
+    if(!roots.includes(val))roots.push(val);
+    const res=await rawApi('/api/desktop/settings',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({workspace_roots:roots})});
+    companionState.settings=res.settings;
+    input.value='';
+    $('companion-workspace-manual').hidden=true;
+    renderCompanionDialogContent();
+    toast('已授权本地项目目录',{tone:'success'});
+  }catch(e){toast(e.message||'路径无效或无权限',{tone:'error'});}
+  finally{companionMutating=false;if(submitBtn)submitBtn.disabled=false;}
+});
+$('companion-clear-day')?.addEventListener('click',async()=>{
+  if(companionMutating)return;
+  const ok=await confirmDialog({
+    title:'清空今日活动记录',
+    message:'确定清空今天的桌面活动与手动打卡记录吗？（不会删除对话、目标与学习记录）',
+    confirmText:'确认清空',
+    danger:true
+  });
+  if(!ok)return;
+  const btn=$('companion-clear-day');
+  companionMutating=true;
+  if(btn)btn.disabled=true;
+  try{
+    await rawApi('/api/desktop/activity/day',{method:'DELETE'});
+    await loadCompanionDialogData();
+    toast('已清空今日活动记录',{tone:'success'});
+  }catch(e){toast(e.message||'清空失败',{tone:'error'});}
+  finally{companionMutating=false;if(btn)btn.disabled=false;}
+});
+let cloudConfigState=null;
+
+function renderUpdateBox(info){
+  const box=$('companion-update-box');
+  if(!box)return;
+  box.replaceChildren();
+  if(!info){box.hidden=true;return;}
+  box.hidden=false;
+  const line=document.createElement('div');line.className='companion-update-head';
+  const title=document.createElement('strong');
+  if(!info.configured){
+    title.textContent=info.message||'尚未配置线上后端地址';
+    line.append(title);box.append(line);return;
+  }
+  if(!info.update_available){
+    title.textContent=info.latest_version?`当前已是最新版本 (v${info.current_version})`:'线上暂未发布桌面安装包';
+    line.append(title);box.append(line);return;
+  }
+  title.textContent=`发现新版本 v${info.latest_version}（当前 v${info.current_version}）`;
+  line.append(title);
+  box.append(line);
+  if(info.notes){
+    const p=document.createElement('p');p.className='companion-update-notes';p.textContent=info.notes;box.append(p);
+  }
+  if(info.asset&&window.becomingDesktop?.downloadUpdate){
+    const btn=document.createElement('button');
+    btn.type='button';btn.className='search-submit';
+    btn.textContent=`下载并校验安装包 (${info.asset.filename})`;
+    btn.addEventListener('click',async()=>{
+      if(btn.disabled)return;
+      btn.disabled=true;btn.textContent='正在下载并校验 SHA-256…';
+      try{
+        const dl=await window.becomingDesktop.downloadUpdate(info.asset);
+        btn.textContent='打开安装包所在文件夹';
+        btn.disabled=false;
+        btn.onclick=()=>void window.becomingDesktop.openDownloadedFile(dl.filePath);
+        toast(`已下载并校验通过：${dl.filename}`,{tone:'success'});
+      }catch(e){
+        btn.disabled=false;
+        btn.textContent=`重试下载 (${info.asset.filename})`;
+        toast(e?.message||'下载更新失败',{tone:'error'});
+      }
+    });
+    box.append(btn);
+  }
+}
+
+async function loadDesktopCloudUI(){
+  if(!window.becomingDesktop?.getCloudConfig)return;
+  try{
+    const cfg=await window.becomingDesktop.getCloudConfig();
+    cloudConfigState=cfg;
+    if($('companion-app-version'))$('companion-app-version').textContent=`v${cfg.current_version} · ${cfg.using_remote_gateway?'云端后端':'本机网关'}`;
+    if($('companion-cloud-url')&&document.activeElement!==$('companion-cloud-url'))$('companion-cloud-url').value=cfg.remote_gateway_url||'';
+    if($('companion-cloud-token'))$('companion-cloud-token').placeholder=cfg.has_gateway_token?`已配置 (${cfg.gateway_token_masked})，留空保持不变`:'访问令牌 BECOMING_GATEWAY_TOKEN（选填）';
+    if($('companion-open-downloads'))$('companion-open-downloads').hidden=!Boolean(cfg.update_server_url);
+  }catch{}
+}
+
+$('companion-cloud-form')?.addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(!window.becomingDesktop?.saveCloudConfig||companionMutating)return;
+  const btn=$('companion-cloud-save');
+  const urlVal=$('companion-cloud-url')?.value.trim()||'';
+  const tokenVal=$('companion-cloud-token')?.value.trim()||'';
+  companionMutating=true;
+  if(btn){btn.disabled=true;btn.textContent='正在测试并连接…';}
+  try{
+    await window.becomingDesktop.saveCloudConfig({
+      remote_gateway_url:urlVal,
+      ...(tokenVal?{gateway_token:tokenVal}:{})
+    });
+    if($('companion-cloud-token'))$('companion-cloud-token').value='';
+    await loadDesktopCloudUI();
+    toast(urlVal?'已切换到云端 Python 后端':'已切回本机 Python 网关',{tone:'success'});
+  }catch(e){
+    toast(e?.message||'连接云端后端失败',{tone:'error'});
+  }finally{
+    companionMutating=false;
+    if(btn){btn.disabled=false;btn.textContent='保存并连接';}
+  }
+});
+
+$('companion-update-check')?.addEventListener('click',async()=>{
+  if(!window.becomingDesktop?.checkForUpdate)return;
+  const btn=$('companion-update-check');
+  if(btn){btn.disabled=true;btn.textContent='检查中…';}
+  try{
+    const res=await window.becomingDesktop.checkForUpdate();
+    renderUpdateBox(res);
+  }catch(e){
+    toast(e?.message||'检查更新失败',{tone:'error'});
+  }finally{
+    if(btn){btn.disabled=false;btn.textContent='检查更新';}
+  }
+});
+
+$('companion-open-downloads')?.addEventListener('click',()=>{
+  const base=cloudConfigState?.update_server_url;
+  if(base&&window.becomingDesktop?.openExternal)void window.becomingDesktop.openExternal(base+'/download');
+});
+
+if(window.becomingDesktop?.onDesktopEvent){
+  window.becomingDesktop.onDesktopEvent(payload=>{
+    if(!payload||typeof payload!=='object')return;
+    if(payload.type==='open-companion')void openCompanionDialog();
+    else if(payload.type==='today-review')void triggerCompanionPrompt('帮我看看我今天做了什么，做一个简洁真诚的今日复盘，并建议接下来最小的一步。',{autoSend:true});
+    else if(payload.type==='goal-plan')void triggerCompanionPrompt('我想规划一个目标的达成路线，请你帮我拆解成阶段里程碑和今天就能开始的最小第一步：',{autoSend:false});
+    else if(payload.type==='open-chat'){
+      $('global-chat-button')?.click();
+      if(!explorationId&&!workspaceScene&&!state.busy)void loadHistory({scroll:true});
+    }
+    else if(payload.type==='update-available'){
+      toast(`发现 Becoming 新版本 v${payload.latest_version}，点击顶栏「今日动态」下载更新`,{tone:'success'});
+    }
+    else if(payload.type==='activity-updated'||payload.type==='tracking-changed')void refreshCompanionPulse();
+  });
+}
+
 resizeComposer();
 syncArchiveDockVisibility();
 syncLearningMergeButton();
@@ -4774,6 +5382,7 @@ void loadAvailableModels();
 void loadChatArchives();
 void refreshScheduleBadge();
 void checkInitialExplorations();
+void refreshCompanionPulse();
 loadHistory({scroll:true}).then(()=>{
   if(explorationId&&location.hash==='#start'){
     history.replaceState(null,'',location.pathname+location.search);
@@ -4783,4 +5392,4 @@ loadHistory({scroll:true}).then(()=>{
 void updateStatus();
 connectProactiveEventStream();
 void sendPresencePing();
-setInterval(()=>{void updateStatus();if(document.visibilityState==='visible')void sendPresencePing();},15000);
+setInterval(()=>{void updateStatus();void refreshCompanionPulse();if(document.visibilityState==='visible')void sendPresencePing();},15000);

@@ -9,33 +9,37 @@ function combinedSignal(signal){
   return signal?AbortSignal.any([signal,timeout]):timeout;
 }
 export class Gateway{
-  constructor(url){
+  constructor(url,{token=null}={}){
     const u=new URL(url);if(u.username||u.password||u.search||u.hash||!(u.protocol==='https:'||(u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname))))throw Error('Gateway requires HTTPS or loopback HTTP');
     this.url=url.replace(/\/$/,'');
+    this.token=typeof token==='string'&&token.trim()?token.trim():null;
+  }
+  authHeaders(extra={}){
+    return this.token?{Authorization:'Bearer '+this.token,...extra}:{...extra};
   }
   async embed(texts){
     const all=[];
     for(let i=0;i<texts.length;i+=32){
-      const batch=texts.slice(i,i+32),res=await fetch(this.url+'/v1/llm/embeddings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({texts:batch}),redirect:'error',signal:AbortSignal.timeout(90000)});
+      const batch=texts.slice(i,i+32),res=await fetch(this.url+'/v1/llm/embeddings',{method:'POST',headers:this.authHeaders({'Content-Type':'application/json'}),body:JSON.stringify({texts:batch}),redirect:'error',signal:AbortSignal.timeout(90000)});
       if(!res.ok)throw Error('Embedding gateway HTTP '+res.status);
       const {vectors}=await res.json();if(!Array.isArray(vectors)||vectors.length!==batch.length)throw Error('Invalid embedding count');all.push(...vectors);
     }return all;
   }
   async models({signal}={}){
-    const res=await fetch(this.url+'/v1/llm/models',{redirect:'error',signal:signal||AbortSignal.timeout(8000)});
+    const res=await fetch(this.url+'/v1/llm/models',{headers:this.authHeaders(),redirect:'error',signal:signal||AbortSignal.timeout(8000)});
     if(!res.ok)throw Error('Gateway models HTTP '+res.status);
     const data=await res.json();
     const list=Array.isArray(data?.models)?data.models.filter(item=>item&&typeof item.id==='string'&&typeof item.label==='string').map(item=>({id:item.id,label:item.label})):[];
     return {default_model:typeof data?.default_model==='string'?data.default_model:null,models:list};
   }
   async complete(messages,{signal,model=null,reasoningEffort=null}={}){
-    const res=await fetch(this.url+'/v1/llm/complete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({messages,...(model?{model}:{}),...(reasoningEffort?{reasoning_effort:reasoningEffort}:{})}),redirect:'error',signal:combinedSignal(signal)});
+    const res=await fetch(this.url+'/v1/llm/complete',{method:'POST',headers:this.authHeaders({'Content-Type':'application/json'}),body:JSON.stringify({messages,...(model?{model}:{}),...(reasoningEffort?{reasoning_effort:reasoningEffort}:{})}),redirect:'error',signal:combinedSignal(signal)});
     if(!res.ok)throw Error('Gateway HTTP '+res.status);
     const {text}=await res.json();if(typeof text!=='string'||!text.trim()||text.length>64000)throw Error('Invalid model response');return text.trim();
   }
   async completeStructured(messages,{tools=[],tool_choice='auto',signal,model=null,reasoningEffort=null}={}){
     if(!Array.isArray(messages)||!messages.length||!Array.isArray(tools)||tools.length>32)throw Error('Invalid structured completion request');
-    const res=await fetch(this.url+'/v1/llm/complete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({messages,tools,tool_choice,...(model?{model}:{}),...(reasoningEffort?{reasoning_effort:reasoningEffort}:{})}),redirect:'error',signal:combinedSignal(signal)});
+    const res=await fetch(this.url+'/v1/llm/complete',{method:'POST',headers:this.authHeaders({'Content-Type':'application/json'}),body:JSON.stringify({messages,tools,tool_choice,...(model?{model}:{}),...(reasoningEffort?{reasoning_effort:reasoningEffort}:{})}),redirect:'error',signal:combinedSignal(signal)});
     if(!res.ok)throw Error('Gateway structured completion HTTP '+res.status);
     const result=await res.json(),text=result.text,toolCalls=result.tool_calls??[];
     if(typeof text!=='string'||text.length>64000||!Array.isArray(toolCalls)||toolCalls.length>16||(!text.trim()&&!toolCalls.length))throw Error('Invalid structured model response');
@@ -47,7 +51,7 @@ export class Gateway{
   }
   async streamStructured(messages,{tools=[],tool_choice='auto',signal,onToken,onReasoning,model=null,reasoningEffort=null}={}){
     if(!Array.isArray(messages)||!messages.length||!Array.isArray(tools)||tools.length>32)throw Error('Invalid structured stream request');
-    const res=await fetch(this.url+'/v1/llm/stream',{method:'POST',headers:{'Content-Type':'application/json','Accept':'text/event-stream'},body:JSON.stringify({messages,tools,tool_choice,include_usage:true,...(model?{model}:{}),...(reasoningEffort?{reasoning_effort:reasoningEffort}:{})}),redirect:'error',signal:combinedSignal(signal)});
+    const res=await fetch(this.url+'/v1/llm/stream',{method:'POST',headers:this.authHeaders({'Content-Type':'application/json','Accept':'text/event-stream'}),body:JSON.stringify({messages,tools,tool_choice,include_usage:true,...(model?{model}:{}),...(reasoningEffort?{reasoning_effort:reasoningEffort}:{})}),redirect:'error',signal:combinedSignal(signal)});
     if(!res.ok){let detail='';try{detail=(await res.text()).slice(0,400);}catch{}throw Error('Gateway structured stream HTTP '+res.status+(detail?': '+detail:''));}
     if(!(res.headers.get('content-type')||'').toLowerCase().includes('text/event-stream'))throw Error('Gateway did not return an SSE stream');
     if(!res.body)throw Error('Gateway stream body unavailable');
@@ -103,7 +107,7 @@ export class Gateway{
   async generateImage({prompt,size='1024x1024',signal}={}){
     if(typeof prompt!=='string'||!prompt.trim()||prompt.length>4000||!['1024x1024','1024x1536','1536x1024'].includes(size))throw Error('Invalid image generation request');
     const imageTimeout=AbortSignal.timeout(180000),imageSignal=signal?AbortSignal.any([signal,imageTimeout]):imageTimeout;
-    const res=await fetch(this.url+'/v1/llm/images',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:prompt.trim(),size}),redirect:'error',signal:imageSignal});
+    const res=await fetch(this.url+'/v1/llm/images',{method:'POST',headers:this.authHeaders({'Content-Type':'application/json'}),body:JSON.stringify({prompt:prompt.trim(),size}),redirect:'error',signal:imageSignal});
     if(!res.ok){if(res.status===503)throw Error('Image generation is not configured in the Python gateway');throw Error('Gateway image generation HTTP '+res.status);}
     const result=await res.json();
     if(typeof result.image_base64!=='string'||result.image_base64.length>20000000||!['image/png','image/jpeg','image/webp'].includes(result.mime_type))throw Error('Invalid generated image response');
@@ -112,7 +116,7 @@ export class Gateway{
     return {buffer,mime_type:result.mime_type,revised_prompt:typeof result.revised_prompt==='string'?result.revised_prompt:null};
   }
   async *stream(messages,{signal,model=null}={}){
-    const res=await fetch(this.url+'/v1/llm/stream',{method:'POST',headers:{'Content-Type':'application/json','Accept':'text/event-stream'},body:JSON.stringify({messages,...(model?{model}:{})}),redirect:'error',signal:combinedSignal(signal)});
+    const res=await fetch(this.url+'/v1/llm/stream',{method:'POST',headers:this.authHeaders({'Content-Type':'application/json','Accept':'text/event-stream'}),body:JSON.stringify({messages,...(model?{model}:{})}),redirect:'error',signal:combinedSignal(signal)});
     if(!res.ok)throw Error('Gateway stream HTTP '+res.status);
     const contentType=(res.headers.get('content-type')||'').toLowerCase();
     if(!contentType.includes('text/event-stream'))throw Error('Gateway did not return an SSE stream');
@@ -242,6 +246,8 @@ function summarizeBlocksDigest(blocks){
       parts.push(`关系图「${b.title||''}」(${(b.nodes||[]).map(n=>n.label).slice(0,6).join('→')})`);
     }else if(b.type==='archive_suggestion'){
       parts.push(`归档建议「${b.title||''}」`);
+    }else if(b.type==='goal_plan'){
+      parts.push(`目标规划「${b.goal_title||''}」(${b.horizon_label||''}，每日${b.daily_minutes||''}m)`);
     }else if(b.type==='image'){
       parts.push(`图片「${b.caption||b.alt||''}」`);
     }
@@ -363,10 +369,13 @@ export class Agent{
         disabledToolSet.add('get_archive_card');
       }
       if(!allowRichVisualsInTurn){
-        for(const vName of ['concept_diagram_create','card_grid_create','action_card_create','chart_create','diagram_create','image_generate'])disabledToolSet.add(vName);
+        for(const vName of ['concept_diagram_create','card_grid_create','action_card_create','chart_create','diagram_create','image_generate','goal_execution_plan'])disabledToolSet.add(vName);
       }
       if(isTrivialGreeting){
-        for(const rName of ['web_search','web_fetch','calculate'])disabledToolSet.add(rName);
+        for(const rName of ['web_search','web_fetch','calculate','today_activity_summary','log_activity_checkin','goal_execution_plan','workspace_recent_work'])disabledToolSet.add(rName);
+      }
+      if(meaning){
+        for(const cName of ['today_activity_summary','log_activity_checkin','goal_execution_plan','workspace_recent_work'])disabledToolSet.add(cName);
       }
 
       // Assemble system prompt strictly from static -> semi-static -> dynamic to maximize LLM prefix caching.
@@ -390,6 +399,20 @@ export class Agent{
         }
         if(this.capabilities.has('propose_archive_card')&&allowArchiveInTurn){
           system+='\n【对话成果归档建议】产生可复用的新想法/方案/洞察/结论，或对已有归档卡片作实质补充修订时，主动调用 propose_archive_card（每轮最多 1 个，按主题聚合、优先合并）。延伸已有卡片用 mode="update"（先 get_archive_card 读全文后合并），全新主题用 mode="create"；闲聊/倾诉不调用；用户确认前勿宣称已保存。';
+        }
+        if(!isTrivialGreeting&&!meaning){
+          const compClauses=[];
+          if(this.capabilities.has('today_activity_summary')&&!disabledToolSet.has('today_activity_summary')){
+            const wsNote=this.capabilities.has('workspace_recent_work')&&!disabledToolSet.has('workspace_recent_work')?'（涉及代码或本地项目可先经 discover_capabilities 调 workspace_recent_work）':'';
+            compClauses.push(`问今天做了什么/复盘进展时先调 today_activity_summary${wsNote}，绝不编造未记录活动`);
+          }
+          if(this.capabilities.has('log_activity_checkin')&&!disabledToolSet.has('log_activity_checkin')){
+            compClauses.push('用户明确汇报已完成线下/独立事项时可调 log_activity_checkin 记录');
+          }
+          if(this.capabilities.has('goal_execution_plan')&&!disabledToolSet.has('goal_execution_plan')){
+            compClauses.push('帮用户规划某个目标如何达成时调 goal_execution_plan 生成分阶段路线、今日微步与 2 分钟保底方案（用户点击卡片采纳前勿宣称已写入目标库）');
+          }
+          if(compClauses.length)system+='\n【本地陪伴助手】'+compClauses.join('；')+'。';
         }
       }
       if(this.growth&&this.capabilities)system+='\n【成长记录】仅在用户明确要查或改目标/行动/反思记录时调用成长工具；增改删只生成待确认预览，须告知尚未保存并等用户确认，记录 ID 须来自工具返回或用户提供。';

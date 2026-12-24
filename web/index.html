@@ -7,8 +7,8 @@
   <meta name="description" content="一个以你真实生活为中心，支持自我探索、学习、实践与回顾的个人成长空间。">
   <title>成为更好的自己</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231677FF'/%3E%3Cg fill='none' stroke='%23FFFFFF' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round' transform='translate(4 4)'%3E%3Cpath d='M12 21v-8'/%3E%3Cpath d='M12 13C6 13 4 9 4 5c4 0 8 2 8 8Z'/%3E%3Cpath d='M12 15c0-5 3-8 8-9 0 5-2 9-8 9Z'/%3E%3C/g%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/style.css?v=20261223-2">
-  <link rel="stylesheet" href="/modules.css?v=20261223-2">
+  <link rel="stylesheet" href="/style.css?v=20261224-2">
+  <link rel="stylesheet" href="/modules.css?v=20261224-2">
 </head>
 <body>
   <div class="app-shell">
@@ -26,6 +26,10 @@
       </div>
       <div class="header-actions">
         <button class="focus-mini-pill" id="focus-mini-pill" type="button" hidden aria-label="返回专注计时"><span class="focus-mini-dot" aria-hidden="true"></span><span class="focus-mini-text">专注中 25:00</span></button>
+        <button class="companion-pulse-pill" id="companion-pulse-pill" type="button" aria-label="今日陪伴动态" title="今日陪伴动态与本地活动感知">
+          <span class="companion-pulse-dot" id="companion-pulse-dot" aria-hidden="true"></span>
+          <span class="companion-pulse-text" id="companion-pulse-text">今日动态</span>
+        </button>
         <button class="header-icon-button" id="theme-toggle" type="button" aria-label="切换深色模式" title="切换外观">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 15.5A8.5 8.5 0 0 1 8.5 3.5 8.5 8.5 0 1 0 20.5 15.5Z"/></svg>
         </button>
@@ -767,7 +771,93 @@
       </div>
     </form>
   </dialog>
-  <script type="module" src="/app.js?v=20261223-2"></script>
-  <script type="module" src="/product.js?v=20261223-2"></script>
+  <dialog class="search-dialog frosted-dialog companion-dialog" id="companion-dialog" aria-label="今日动态与本地陪伴">
+    <div class="search-panel frosted-dialog-panel companion-panel">
+      <header class="archive-modal-topbar modal-frosted-topbar">
+        <div class="archive-modal-title-row">
+          <h2>今日动态 · 本地陪伴</h2>
+          <span class="archive-count-pill" id="companion-mode-badge">本地模式</span>
+        </div>
+        <div class="archive-modal-topbar-actions">
+          <button class="archive-tool-pill" id="companion-tracking-toggle" type="button">暂停感知</button>
+          <button class="archive-topbar-btn" id="companion-close" type="button" aria-label="关闭" title="关闭">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </header>
+      <div class="frosted-dialog-body companion-body">
+        <div class="companion-quick-actions">
+          <button class="search-submit" id="companion-ask-today" type="button">让 AI 复盘我今天做了什么</button>
+          <button class="subtle-button" id="companion-ask-plan" type="button">帮我规划一个目标路线</button>
+        </div>
+        <div class="companion-stats-grid" id="companion-stats-grid">
+          <div class="companion-stat-card"><span class="companion-stat-label">今日活跃专注</span><strong class="companion-stat-value" id="companion-stat-minutes">0 分钟</strong></div>
+          <div class="companion-stat-card"><span class="companion-stat-label">最长连续投入</span><strong class="companion-stat-value" id="companion-stat-longest">暂无</strong></div>
+          <div class="companion-stat-card"><span class="companion-stat-label">今日练习 / 行动</span><strong class="companion-stat-value" id="companion-stat-becoming">0 项</strong></div>
+        </div>
+        <p class="companion-privacy-hint" id="companion-privacy-hint">所有桌面感知数据仅保存在本机 SQLite，自动忽略密码管理器、无痕窗口与敏感标题，随时可暂停或清空。</p>
+        <section class="companion-section" id="companion-categories-section" hidden>
+          <h3>今日时间分布</h3>
+          <div class="companion-cat-list" id="companion-cat-list"></div>
+        </section>
+        <section class="companion-section">
+          <h3>补记一条线下 / 专注活动</h3>
+          <form class="companion-checkin-form" id="companion-checkin-form">
+            <input type="text" id="companion-checkin-title" maxlength="80" required aria-label="活动名称" placeholder="例如：跑步、读完《深度工作》第3章、线下开会">
+            <select id="companion-checkin-category" aria-label="活动类别">
+              <option value="life">现实生活</option>
+              <option value="reading">阅读学习</option>
+              <option value="coding">编程开发</option>
+              <option value="writing">写作文档</option>
+              <option value="planning">规划思考</option>
+              <option value="communication">沟通协作</option>
+              <option value="design">设计创作</option>
+              <option value="research">检索调研</option>
+            </select>
+            <input type="number" id="companion-checkin-minutes" min="1" max="720" value="30" required aria-label="时长（分钟）" placeholder="分钟">
+            <button class="search-submit" type="submit">记入今天</button>
+          </form>
+        </section>
+        <section class="companion-section" id="companion-workspace-section">
+          <div class="companion-section-head">
+            <h3>授权本地项目目录（可选）</h3>
+            <button class="subtle-button" id="companion-pick-workspace" type="button">添加项目文件夹</button>
+          </div>
+          <p class="companion-subhint">仅在你显式添加的目录内读取近期文件改动与 Git 提交标题，绝不扫描其他目录或 .env 密钥文件。</p>
+          <div class="companion-workspace-list" id="companion-workspace-list"></div>
+          <form class="companion-workspace-manual" id="companion-workspace-manual" hidden>
+            <input type="text" id="companion-workspace-path" aria-label="本地项目目录绝对路径" placeholder="输入绝对路径，例如 /home/user/projects/app">
+            <button class="subtle-button" type="submit">添加</button>
+          </form>
+        </section>
+        <section class="companion-section" id="companion-cloud-section" hidden>
+          <div class="companion-section-head">
+            <h3>云端 Python 后端与版本更新</h3>
+            <span class="archive-count-pill" id="companion-app-version">v0.2.0</span>
+          </div>
+          <p class="companion-subhint">填写你部署的线上 Python 后端地址后，无需本地 Python 即可在任何地方使用并一键检查/下载桌面端更新。</p>
+          <form class="companion-cloud-form" id="companion-cloud-form">
+            <input type="url" id="companion-cloud-url" aria-label="线上 Python 后端地址" placeholder="https://your-domain.com（留空则使用本机 Python）">
+            <input type="password" id="companion-cloud-token" autocomplete="off" aria-label="云端访问令牌" placeholder="访问令牌 BECOMING_GATEWAY_TOKEN（留空保持不变）">
+            <div class="companion-cloud-actions">
+              <button class="search-submit" id="companion-cloud-save" type="submit">保存并连接</button>
+              <button class="subtle-button" id="companion-update-check" type="button">检查更新</button>
+              <button class="subtle-button" id="companion-open-downloads" type="button" hidden>打开下载中心</button>
+            </div>
+          </form>
+          <div class="companion-update-box" id="companion-update-box" hidden></div>
+        </section>
+        <section class="companion-section">
+          <div class="companion-section-head">
+            <h3>今日活动时间轴</h3>
+            <button class="subtle-button companion-clear-btn" id="companion-clear-day" type="button">清空今日记录</button>
+          </div>
+          <div class="companion-timeline" id="companion-timeline"></div>
+        </section>
+      </div>
+    </div>
+  </dialog>
+  <script type="module" src="/app.js?v=20261224-2"></script>
+  <script type="module" src="/product.js?v=20261224-2"></script>
 </body>
 </html>

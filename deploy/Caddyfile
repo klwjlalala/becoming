@@ -1,0 +1,17 @@
+{$BECOMING_DOMAIN} {
+    encode zstd gzip
+
+    # Allow large Electron release package uploads (up to 512MB)
+    request_body {
+        max_size 512MB
+    }
+
+    reverse_proxy becoming-backend:8000 {
+        # Disable response buffering so SSE token streaming arrives immediately
+        flush_interval -1
+        transport http {
+            read_timeout 240s
+            write_timeout 240s
+        }
+    }
+}

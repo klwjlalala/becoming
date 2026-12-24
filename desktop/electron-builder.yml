@@ -1,0 +1,39 @@
+appId: com.becoming.desktop
+productName: Becoming
+directories:
+  output: dist
+  buildResources: build
+files:
+  - "main/**/*"
+  - "preload/**/*"
+  - "scripts/**/*"
+  - "package.json"
+  - "!test/**"
+extraResources:
+  - from: "../agent-runtime"
+    to: "agent-runtime"
+    filter:
+      - "**/*"
+      - "!test/**"
+      - "!validation/**"
+      - "!data/**"
+      - "!artifacts/**"
+      - "!*.sqlite3*"
+  - from: "../web"
+    to: "web"
+    filter:
+      - "**/*"
+mac:
+  category: public.app-category.productivity
+  target:
+    - dmg
+    - zip
+win:
+  target:
+    - nsis
+    - portable
+linux:
+  category: Utility
+  target:
+    - AppImage
+    - tar.gz

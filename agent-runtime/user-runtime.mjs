@@ -1,5 +1,5 @@
 import {existsSync,mkdirSync} from 'node:fs';
-import {join} from 'node:path';
+import {dirname,join} from 'node:path';
 import {Store} from './store.mjs';
 import {Agent,BackgroundWorker} from './agent.mjs';
 import {LongMemory} from './memory.mjs';
@@ -11,6 +11,8 @@ import {AssetStore} from './assets.mjs';
 import {registerDefaultCapabilities} from './capabilities/defaults.mjs';
 import {registerResearchCapabilities} from './capabilities/research.mjs';
 import {registerRichVisualCapabilities} from './capabilities/visual-widgets.mjs';
+import {DesktopCompanionStore} from './desktop-activity.mjs';
+import {registerDesktopCompanionCapabilities} from './capabilities/desktop-companion.mjs';
 import {ScheduledTaskStore,TaskScheduler} from './scheduler.mjs';
 import {ChatArchiveStore,ChatArchiveAdvisor} from './chat-archive.mjs';
 import {PushService} from './push.mjs';
@@ -18,7 +20,7 @@ import {ConversationCompactor} from './context-compaction.mjs';
 
 const SAFE_USER_ID=/^[0-9a-f-]{36}$/i;
 
-export function buildUserRuntime({dbPath,growthPath,assetDir,gateway,memoryMode='lexical',enableLongMemory=true,enableEmbeddings=false,enablePersonalUnderstanding=true,utilityModel=null}){
+export function buildUserRuntime({dbPath,growthPath,assetDir,gateway,memoryMode='lexical',enableLongMemory=true,enableEmbeddings=false,enablePersonalUnderstanding=true,utilityModel=null,allowLocalWorkspace=false}){
   if(growthPath===dbPath)throw Error('Growth and transcript databases must be separate');
   const resolvedUtilityModel=utilityModel??(process.env.BECOMING_UTILITY_MODEL?.trim()||null);
   const store=new Store(dbPath);
@@ -37,6 +39,9 @@ export function buildUserRuntime({dbPath,growthPath,assetDir,gateway,memoryMode=
   const capabilities=registerDefaultCapabilities({registry:new CapabilityRegistry(),growth,gateway,assetStore});
   registerResearchCapabilities(capabilities);
   registerRichVisualCapabilities(capabilities);
+  const deniedWorkspaceRoots=dbPath&&dbPath!==':memory:'?[dirname(dbPath),dirname(growthPath),assetDir].filter(Boolean):[];
+  const companionStore=new DesktopCompanionStore(store,{allowLocalWorkspace,deniedWorkspaceRoots});
+  registerDesktopCompanionCapabilities({registry:capabilities,companionStore,growth});
   archiveStore.registerCapabilities(capabilities);
   pushService.registerCapabilities(capabilities);
   const agent=new Agent(store,gateway,{memory,understanding,growth,capabilities,archives:archiveStore,archiveAdvisor,pushService,compactor,historyTurns,defaultReasoningEffort:null});
@@ -61,6 +66,7 @@ export function buildUserRuntime({dbPath,growthPath,assetDir,gateway,memoryMode=
     archiveStore,
     pushService,
     compactor,
+    companionStore,
     capabilities,
     agent,
     scheduler,

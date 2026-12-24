@@ -1,0 +1,20 @@
+{
+  "name": "becoming-desktop",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Becoming 本地桌面陪伴助手（Electron）",
+  "main": "main/index.mjs",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node scripts/launch.mjs",
+    "test": "node --test test/*.test.mjs",
+    "smoke": "node test/electron-smoke.mjs",
+    "pack:portable": "node scripts/pack-release.mjs"
+  },
+  "devDependencies": {
+    "electron": "^35.2.0"
+  }
+}

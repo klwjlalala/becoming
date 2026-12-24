@@ -1,4 +1,5 @@
-"""Development-only stateless LLM gateway. The agent lives entirely in Node."""
+"""Stateless Python cloud backend: LLM gateway + Desktop release/download/update service."""
+import hmac
 import json
 import base64
 import logging
@@ -10,13 +11,39 @@ from typing import Literal
 from urllib.request import Request, build_opener
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi import FastAPI, HTTPException, Request as FastAPIRequest
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 from becoming.models import NoRedirect
+from server.releases import get_latest_release_version, router as releases_router
 
 logger = logging.getLogger("becoming.gateway")
-app = FastAPI(title="Becoming LLM gateway")
+app = FastAPI(title="Becoming Cloud Backend (LLM Gateway & Releases)")
+app.include_router(releases_router)
+
+
+def _configured_gateway_tokens() -> list[str]:
+    raw = (os.environ.get("BECOMING_GATEWAY_TOKEN") or "").strip()
+    return [t.strip() for t in raw.split(",") if t.strip()]
+
+
+@app.middleware("http")
+async def gateway_auth_and_security_headers(request: FastAPIRequest, call_next):
+    if request.url.path.startswith("/v1/llm/"):
+        tokens = _configured_gateway_tokens()
+        if tokens:
+            auth = request.headers.get("authorization") or ""
+            provided = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+            if not provided or not any(hmac.compare_digest(provided, expected) for expected in tokens):
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Invalid or missing gateway token"},
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    return response
 MODEL_ID_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
 NON_CHAT_MODEL_RE = re.compile(
     r"(?:^|[/_-])(image|embed|embedding|whisper|tts|audio|realtime|moderation|dall-e|sora)(?:$|[/_-])",
@@ -203,7 +230,12 @@ class ImageGenerationRequest(BaseModel):
 @app.get("/health")
 def health():
     _, _, _, configured = _gateway_config()
-    return {"ok":True,"model_configured":configured}
+    return {
+        "ok": True,
+        "model_configured": configured,
+        "auth_required": bool(_configured_gateway_tokens()),
+        "latest_release": get_latest_release_version(),
+    }
 
 @app.get("/v1/llm/models")
 def list_models():

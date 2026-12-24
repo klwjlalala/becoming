@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Becoming Quick Companion · 快捷陪伴</title>
+  <style>
+    :root{
+      --bg:#f8fafe;
+      --surface:#ffffff;
+      --line:rgba(15,23,42,.12);
+      --ink:#0f172a;
+      --muted:#64748b;
+      --accent:#1677ff;
+    }
+    :root[data-theme="dark"]{
+      --bg:#0f172a;
+      --surface:#1e293b;
+      --line:rgba(148,163,184,.2);
+      --ink:#f1f5f9;
+      --muted:#94a3b8;
+      --accent:#3b82f6;
+    }
+    *{box-sizing:border-box;}
+    html,body{
+      margin:0;
+      padding:0;
+      width:100%;
+      height:100%;
+      background:var(--bg);
+      font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+      color:var(--ink);
+      overflow:hidden;
+    }
+    .hud-shell{
+      width:100%;
+      height:100%;
+      display:flex;
+      flex-direction:column;
+      background:var(--bg);
+      border:1px solid var(--line);
+      overflow:hidden;
+    }
+    .hud-header{
+      display:flex;
+      align-items:center;
+      justify-content:space-between;
+      gap:8px;
+      padding:12px 14px;
+      border-bottom:1px solid var(--line);
+      -webkit-app-region:drag;
+    }
+    .hud-brand{
+      display:flex;
+      align-items:center;
+      gap:8px;
+      font-size:13.5px;
+      font-weight:700;
+    }
+    .hud-dot{
+      width:8px;
+      height:8px;
+      border-radius:50%;
+      background:#22c55e;
+      box-shadow:0 0 0 3px rgba(34,197,94,.2);
+    }
+    .hud-dot.is-paused{background:var(--muted);box-shadow:none;}
+    .hud-status{
+      font-size:12px;
+      font-weight:500;
+      color:var(--muted);
+    }
+    .hud-header-actions{
+      display:flex;
+      align-items:center;
+      gap:6px;
+      -webkit-app-region:no-drag;
+    }
+    .hud-btn{
+      height:28px;
+      padding:0 10px;
+      border-radius:8px;
+      border:1px solid var(--line);
+      background:var(--surface);
+      color:var(--ink);
+      font-size:12px;
+      cursor:pointer;
+    }
+    .hud-btn:hover{border-color:var(--accent);color:var(--accent);}
+    .hud-chips{
+      display:flex;
+      gap:7px;
+      padding:10px 14px 6px;
+      flex-wrap:wrap;
+    }
+    .hud-chip{
+      padding:6px 11px;
+      border-radius:999px;
+      border:1px solid color-mix(in srgb,var(--accent) 30%,var(--line));
+      background:color-mix(in srgb,var(--accent) 8%,var(--surface));
+      color:var(--ink);
+      font-size:12px;
+      font-weight:500;
+      cursor:pointer;
+    }
+    .hud-chip:hover{background:color-mix(in srgb,var(--accent) 15%,var(--surface));}
+    .hud-checkin{
+      display:flex;
+      align-items:center;
+      gap:6px;
+      padding:6px 14px 8px;
+    }
+    .hud-checkin[hidden]{display:none;}
+    .hud-checkin input{
+      height:32px;
+      padding:0 9px;
+      border-radius:8px;
+      border:1px solid var(--line);
+      background:var(--surface);
+      color:var(--ink);
+      font-size:12.5px;
+    }
+    .hud-checkin input[type="text"]{flex:1;min-width:0;}
+    .hud-checkin input[type="number"]{width:64px;}
+    .hud-unit{font-size:12px;color:var(--muted);flex-shrink:0;}
+    .hud-output{
+      flex:1;
+      overflow-y:auto;
+      padding:10px 14px;
+      font-size:13.5px;
+      line-height:1.65;
+      white-space:pre-wrap;
+      word-break:break-word;
+    }
+    .hud-placeholder{
+      color:var(--muted);
+      font-size:13px;
+      line-height:1.6;
+    }
+    .hud-composer{
+      display:flex;
+      gap:8px;
+      padding:10px 14px 12px;
+      border-top:1px solid var(--line);
+      background:var(--surface);
+    }
+    .hud-composer input{
+      flex:1;
+      height:38px;
+      padding:0 12px;
+      border-radius:11px;
+      border:1px solid var(--line);
+      background:var(--bg);
+      color:var(--ink);
+      font-size:13.5px;
+      outline:none;
+    }
+    .hud-composer input:focus{border-color:var(--accent);}
+    .hud-send{
+      height:38px;
+      padding:0 14px;
+      border-radius:11px;
+      border:none;
+      background:var(--accent);
+      color:#fff;
+      font-size:13px;
+      font-weight:600;
+      cursor:pointer;
+    }
+    .hud-send:disabled,.hud-btn:disabled{opacity:.55;cursor:default;}
+    .hud-btn:focus-visible,.hud-chip:focus-visible,.hud-send:focus-visible,.hud-composer input:focus-visible,.hud-checkin input:focus-visible{
+      outline:2px solid var(--accent);
+      outline-offset:2px;
+    }
+  </style>
+</head>
+<body>
+  <div class="hud-shell">
+    <header class="hud-header">
+      <div class="hud-brand">
+        <span class="hud-dot" id="hud-dot"></span>
+        <span>Becoming</span>
+        <span class="hud-status" id="hud-status">桌面陪伴中</span>
+      </div>
+      <div class="hud-header-actions">
+        <button class="hud-btn" id="hud-open-main" type="button">主窗口</button>
+        <button class="hud-btn" id="hud-hide" type="button" title="按 Esc 隐藏">收起</button>
+      </div>
+    </header>
+    <div class="hud-chips">
+      <button class="hud-chip" id="chip-today" type="button">我今天做了什么？</button>
+      <button class="hud-chip" id="chip-plan" type="button">帮我规划一个目标</button>
+      <button class="hud-chip" id="chip-checkin" type="button">+ 补记刚做的事</button>
+    </div>
+    <form class="hud-checkin" id="hud-checkin-form" hidden>
+      <input type="text" id="hud-checkin-title" maxlength="80" required aria-label="补记活动名称" placeholder="刚做了什么？例如：跑步、读完一章书">
+      <input type="number" id="hud-checkin-mins" min="1" max="720" value="25" required aria-label="时长（分钟）">
+      <span class="hud-unit">分钟</span>
+      <button class="hud-btn" id="hud-checkin-submit" type="submit">记入</button>
+    </form>
+    <div class="hud-output" id="hud-output" aria-live="polite">
+      <div class="hud-placeholder">随时唤出 Becoming：问问今天的时间花在了哪、记下一小步进展，或拆解你的下一个目标。按 Esc 收起。</div>
+    </div>
+    <form class="hud-composer" id="hud-form">
+      <input type="text" id="hud-input" autocomplete="off" placeholder="和身边的 Becoming 说一句…" aria-label="快捷对话输入">
+      <button class="hud-send" id="hud-send" type="submit">发送</button>
+    </form>
+  </div>
+  <script type="module" src="/desktop-quick.js?v=20261224-2"></script>
+</body>
+</html>
