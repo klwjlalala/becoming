@@ -172,14 +172,84 @@ def _resolve_chat_model(requested: str | None, base: str, key: str, default_mode
     if not any(item["id"] == candidate for item in available):
         raise HTTPException(400, "Unsupported model")
     return candidate
+IMAGE_DATA_URL_RE = re.compile(r"^data:image/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=\s]+$")
+MAX_IMAGE_DATA_URL_LEN = 15_000_000
+MAX_TOTAL_IMAGE_DATA_LEN = 22_000_000
+
+
+def _content_sizes(content: str | list[dict] | None) -> tuple[int, int]:
+    if content is None:
+        return 0, 0
+    if isinstance(content, str):
+        return len(content), 0
+    text_len = 0
+    img_len = 0
+    for part in content:
+        if not isinstance(part, dict):
+            continue
+        if part.get("type") == "text":
+            text_len += len(part.get("text") or "")
+        elif part.get("type") == "image_url":
+            img = part.get("image_url") or {}
+            img_len += len(img.get("url") or "")
+    return text_len, img_len
+
+
+def _check_request_context_limits(messages: list["Message"]) -> None:
+    total_text = 0
+    total_img = 0
+    for m in messages:
+        t, img = _content_sizes(m.content)
+        total_text += t
+        total_img += img
+    if total_text > 500000 or total_img > MAX_TOTAL_IMAGE_DATA_LEN:
+        raise HTTPException(413, "Context too large")
+
+
 class Message(BaseModel):
     role: Literal["system", "user", "assistant", "tool"]
-    content: str | None = Field(default=None,max_length=100000)
+    content: str | list[dict] | None = None
     tool_calls: list[dict] | None = Field(default=None,max_length=16)
     tool_call_id: str | None = Field(default=None,max_length=128)
 
     @model_validator(mode="after")
     def validate_message(self):
+        if isinstance(self.content, str):
+            if len(self.content) > 100000:
+                raise ValueError("Message content too long")
+        elif isinstance(self.content, list):
+            if self.role != "user":
+                raise ValueError("Multimodal content list is only allowed for user messages")
+            if not self.content or len(self.content) > 12:
+                raise ValueError("Invalid multimodal content parts count")
+            text_total = 0
+            image_count = 0
+            for part in self.content:
+                if not isinstance(part, dict):
+                    raise ValueError("Invalid multimodal content part")
+                ptype = part.get("type")
+                if ptype == "text":
+                    if set(part) != {"type", "text"} or not isinstance(part.get("text"), str):
+                        raise ValueError("Invalid text content part")
+                    text_total += len(part["text"])
+                    if text_total > 100000:
+                        raise ValueError("Text content too long")
+                elif ptype == "image_url":
+                    if set(part) != {"type", "image_url"} or not isinstance(part.get("image_url"), dict):
+                        raise ValueError("Invalid image_url content part")
+                    img = part["image_url"]
+                    if not set(img).issubset({"url", "detail"}) or "url" not in img:
+                        raise ValueError("Invalid image_url object")
+                    url = img.get("url")
+                    if not isinstance(url, str) or len(url) > MAX_IMAGE_DATA_URL_LEN or not IMAGE_DATA_URL_RE.fullmatch(url):
+                        raise ValueError("Only inline base64 data:image/(png|jpeg|webp|gif) URLs are allowed")
+                    if "detail" in img and img["detail"] not in ("auto", "low", "high"):
+                        raise ValueError("Invalid image detail level")
+                    image_count += 1
+                    if image_count > 5:
+                        raise ValueError("Too many images in a single message")
+                else:
+                    raise ValueError("Unsupported multimodal content part type")
         if self.role in ("system", "user", "tool") and not self.content:
             raise ValueError("Message content is required")
         if self.role == "tool" and not self.tool_call_id:
@@ -190,7 +260,7 @@ class Message(BaseModel):
 
 class Completion(BaseModel):
     messages: list[Message] = Field(min_length=1,max_length=240)
-    tools: list[dict] | None = Field(default=None,max_length=32)
+    tools: list[dict] | None = Field(default=None,max_length=48)
     tool_choice: str | dict | None = None
     model: str | None = Field(default=None,min_length=1,max_length=128)
     reasoning_effort: Literal["low", "medium", "high"] | None = None
@@ -330,8 +400,7 @@ def _open_with_retry(req_factory, *, timeout: int, allow_retry: bool = True):
 
 @app.post("/v1/llm/complete")
 def llm(request: Completion):
-    if sum(len(m.content or '') for m in request.messages)>500000:
-        raise HTTPException(413,"Context too large")
+    _check_request_context_limits(request.messages)
     try:
         base, key, default_model, configured = _gateway_config()
         if not configured or not key or not default_model:
@@ -387,8 +456,7 @@ def llm(request: Completion):
 @app.post("/v1/llm/stream")
 def llm_stream(request: Completion):
     """Forward provider SSE chunks without interpreting or storing conversation data."""
-    if sum(len(m.content or '') for m in request.messages)>500000:
-        raise HTTPException(413,"Context too large")
+    _check_request_context_limits(request.messages)
     try:
         base, key, default_model, configured = _gateway_config()
         if not configured or not key or not default_model:

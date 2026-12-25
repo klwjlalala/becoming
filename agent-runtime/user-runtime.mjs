@@ -8,11 +8,17 @@ import {PersonalUnderstanding} from './understanding.mjs';
 import {GrowthStore,GrowthTools} from './growth.mjs';
 import {CapabilityRegistry} from './capabilities/registry.mjs';
 import {AssetStore} from './assets.mjs';
+import {UploadedFileStore} from './files.mjs';
 import {registerDefaultCapabilities} from './capabilities/defaults.mjs';
+import {registerFileCapabilities} from './capabilities/files.mjs';
 import {registerResearchCapabilities} from './capabilities/research.mjs';
 import {registerRichVisualCapabilities} from './capabilities/visual-widgets.mjs';
 import {DesktopCompanionStore} from './desktop-activity.mjs';
 import {registerDesktopCompanionCapabilities} from './capabilities/desktop-companion.mjs';
+import {LocalFilesystemService} from './local-fs.mjs';
+import {registerLocalFsCapabilities} from './capabilities/local-fs.mjs';
+import {BrowserBridgeService} from './browser-bridge.mjs';
+import {registerBrowserControlCapabilities} from './capabilities/browser-control.mjs';
 import {ScheduledTaskStore,TaskScheduler} from './scheduler.mjs';
 import {ChatArchiveStore,ChatArchiveAdvisor} from './chat-archive.mjs';
 import {PushService} from './push.mjs';
@@ -25,6 +31,7 @@ export function buildUserRuntime({dbPath,growthPath,assetDir,gateway,memoryMode=
   const resolvedUtilityModel=utilityModel??(process.env.BECOMING_UTILITY_MODEL?.trim()||null);
   const store=new Store(dbPath);
   const assetStore=new AssetStore(store,assetDir);
+  const fileStore=new UploadedFileStore(store,join(assetDir,'uploads'));
   const memory=!enableLongMemory?null:['historical','improved'].includes(memoryMode)
     ?new HistoricalMemory(store,gateway,{improved:memoryMode==='improved',embedder:enableEmbeddings?gateway:null,utilityModel:resolvedUtilityModel})
     :new LongMemory(store,gateway,{semantic:memoryMode==='semantic',utilityModel:resolvedUtilityModel});
@@ -39,12 +46,22 @@ export function buildUserRuntime({dbPath,growthPath,assetDir,gateway,memoryMode=
   const capabilities=registerDefaultCapabilities({registry:new CapabilityRegistry(),growth,gateway,assetStore});
   registerResearchCapabilities(capabilities);
   registerRichVisualCapabilities(capabilities);
+  registerFileCapabilities({registry:capabilities,fileStore});
   const deniedWorkspaceRoots=dbPath&&dbPath!==':memory:'?[dirname(dbPath),dirname(growthPath),assetDir].filter(Boolean):[];
   const companionStore=new DesktopCompanionStore(store,{allowLocalWorkspace,deniedWorkspaceRoots});
+  const localFs=new LocalFilesystemService({
+    enabled:allowLocalWorkspace,
+    getAccessMode:()=>companionStore.getSettings().local_fs_access_mode,
+    getAuthorizedRoots:()=>companionStore.getSettings().workspace_roots,
+    deniedRoots:deniedWorkspaceRoots
+  });
   registerDesktopCompanionCapabilities({registry:capabilities,companionStore,growth});
+  registerLocalFsCapabilities({registry:capabilities,localFs});
+  const browserBridge=new BrowserBridgeService();
+  registerBrowserControlCapabilities({registry:capabilities,browserBridge});
   archiveStore.registerCapabilities(capabilities);
   pushService.registerCapabilities(capabilities);
-  const agent=new Agent(store,gateway,{memory,understanding,growth,capabilities,archives:archiveStore,archiveAdvisor,pushService,compactor,historyTurns,defaultReasoningEffort:null});
+  const agent=new Agent(store,gateway,{memory,understanding,growth,capabilities,archives:archiveStore,archiveAdvisor,pushService,compactor,fileStore,localFs,browserBridge,historyTurns,defaultReasoningEffort:null});
   const scheduler=new TaskScheduler({taskStore,agent,pushService,archiveStore});
   scheduler.registerCapabilities(capabilities);
   const worker=new BackgroundWorker(store,{
@@ -59,6 +76,7 @@ export function buildUserRuntime({dbPath,growthPath,assetDir,gateway,memoryMode=
   return {
     store,
     assetStore,
+    fileStore,
     memory,
     understanding,
     growth,
@@ -67,12 +85,15 @@ export function buildUserRuntime({dbPath,growthPath,assetDir,gateway,memoryMode=
     pushService,
     compactor,
     companionStore,
+    localFs,
+    browserBridge,
     capabilities,
     agent,
     scheduler,
     worker,
     close(){
       scheduler.stop();
+      try{browserBridge.close();}catch{}
       try{store.db.exec('PRAGMA wal_checkpoint(PASSIVE)');}catch{}
       try{store.db.close();}catch{}
       try{growth.store.db.exec('PRAGMA wal_checkpoint(PASSIVE)');}catch{}
@@ -130,6 +151,7 @@ export class UserRuntimeManager{
     if(runtime.worker?.active)return true;
     if(runtime.scheduler?._runningIds?.size>0)return true;
     if(runtime.pushService?._clients?.size>0)return true;
+    if(runtime.browserBridge?.isConnected?.())return true;
     if(runtime.agent?.isBusy?.())return true;
     return false;
   }

@@ -75,7 +75,7 @@ async function sendQuickMessage(text){
     const res=await fetch('/api/chat/stream',{
       method:'POST',
       headers:{'Content-Type':'application/json','Accept':'text/event-stream'},
-      body:JSON.stringify({text:clean,request_id:crypto.randomUUID()}),
+      body:JSON.stringify({text:clean,request_id:crypto.randomUUID(),...(window.becomingDesktop?.isDesktop?{client_surface:'desktop'}:{})}),
       signal:controller.signal
     });
     if(res.status===401){location.href='/login';return;}

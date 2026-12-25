@@ -57,6 +57,8 @@ export function resolvePythonBinary(repoRoot,env=process.env){
   return 'python3';
 }
 
+export const DEFAULT_DESKTOP_LOCAL_PORT=4310;
+
 export function findFreePort(){
   return new Promise((resolvePort,reject)=>{
     const srv=net.createServer();
@@ -67,6 +69,23 @@ export function findFreePort(){
       srv.close(err=>err?reject(err):resolvePort(port));
     });
     srv.on('error',reject);
+  });
+}
+
+export function resolvePreferredPort(preferredPort=DEFAULT_DESKTOP_LOCAL_PORT){
+  const desired=Number(preferredPort);
+  if(!Number.isInteger(desired)||desired<=0||desired>65535){
+    return findFreePort();
+  }
+  return new Promise((resolvePort,reject)=>{
+    const srv=net.createServer();
+    srv.unref();
+    srv.once('error',()=>{
+      findFreePort().then(resolvePort,reject);
+    });
+    srv.listen(desired,'127.0.0.1',()=>{
+      srv.close(err=>err?findFreePort().then(resolvePort,reject):resolvePort(desired));
+    });
   });
 }
 
@@ -107,13 +126,19 @@ function stopChildProcess(child,timeoutMs=4000){
 const SECRET_ENV_RE=/(?:API_KEY|SECRET|TOKEN|PASSWORD|CREDENTIAL)/i;
 
 export class DesktopRuntimeLauncher{
-  constructor({repoRoot,dataDir,gatewayUrl=null,gatewayToken=null,nodeBinary=process.execPath,pythonBinary=null,env=process.env,onLog=null,onChildExit=null}={}){
+  constructor({repoRoot,dataDir,gatewayUrl=null,gatewayToken=null,preferredPort=undefined,nodeBinary=process.execPath,pythonBinary=null,env=process.env,onLog=null,onChildExit=null}={}){
     if(!repoRoot)throw Error('repoRoot is required');
     if(!dataDir)throw Error('dataDir is required');
     this.repoRoot=resolve(repoRoot);
     this.dataDir=resolve(dataDir);
     this.externalGatewayUrl=gatewayUrl;
     this.gatewayToken=typeof gatewayToken==='string'&&gatewayToken.trim()?gatewayToken.trim():null;
+    const envPort=env?.BECOMING_DESKTOP_LOCAL_PORT!==undefined&&env.BECOMING_DESKTOP_LOCAL_PORT!==''
+      ?Number(env.BECOMING_DESKTOP_LOCAL_PORT)
+      :undefined;
+    this.preferredPort=preferredPort!==undefined
+      ?preferredPort
+      :(Number.isInteger(envPort)&&envPort>=0&&envPort<=65535?envPort:DEFAULT_DESKTOP_LOCAL_PORT);
     this.nodeBinary=nodeBinary;
     this.pythonBinary=pythonBinary||resolvePythonBinary(this.repoRoot,env);
     this.baseEnv=env;
@@ -178,7 +203,7 @@ export class DesktopRuntimeLauncher{
       }
     }
 
-    const webPort=await findFreePort();
+    const webPort=await resolvePreferredPort(this.preferredPort);
     this.webPort=webPort;
     this.webUrl=`http://127.0.0.1:${webPort}`;
 
@@ -229,7 +254,7 @@ export class DesktopRuntimeLauncher{
     }
 
     this.started=true;
-    return {webUrl:this.webUrl,gatewayUrl:this.gatewayUrl};
+    return {webUrl:this.webUrl,webPort:this.webPort,gatewayUrl:this.gatewayUrl};
   }
 
   async _desktopApi(path,{method='GET',body=undefined}={}){
@@ -251,6 +276,10 @@ export class DesktopRuntimeLauncher{
 
   getDesktopStatus(){
     return this._desktopApi('/api/desktop/status');
+  }
+
+  getBrowserBridgeStatus(){
+    return this._desktopApi('/api/browser-bridge/status');
   }
 
   setTracking(enabled){

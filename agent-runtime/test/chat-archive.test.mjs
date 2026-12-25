@@ -749,3 +749,47 @@ test('Web server automatically attaches post-reply archive suggestion over SSE w
     rmSync(dir,{recursive:true,force:true});
   }
 });
+
+test('ChatArchiveAdvisor and Agent block zombie re-proposals of stale pending suggestions on unrelated turns',async()=>{
+  const store=new Store(':memory:');
+  const archives=new ChatArchiveStore(store);
+
+  // Turn 1 leaves an unconfirmed pending suggestion on topic A (anime character design)
+  const pendingSuggestion=archives.buildSuggestion({
+    mode:'create',
+    category:'idea',
+    title:'紫金星月魔女角色设定图',
+    summary:'包含紫金色长裙、星月法杖与光晕特效的角色设定方向。',
+    content:'### 角色设定\n- 紫金色长裙与星月法杖\n- 蓝紫光晕特效'
+  },'default');
+  store.append('你看这个图片的内容是什么','这是一张紫金星月魔女角色设定图。',[],'default',null,null,pendingSuggestion.blocks);
+
+  // Buggy advisor model tries to recycle the old pending suggestion during an unrelated project query
+  const zombieAdvisorModel={
+    async complete(){
+      return JSON.stringify({
+        should_archive:true,
+        mode:'create',
+        target_id:null,
+        category:'idea',
+        title:'紫金星月魔女角色设定图',
+        summary:'包含紫金色长裙、星月法杖与光晕特效的角色设定方向。',
+        content:'### 角色设定\n- 紫金色长裙与星月法杖\n- 蓝紫光晕特效'
+      });
+    }
+  };
+  const advisor=new ChatArchiveAdvisor(archives,zombieAdvisorModel);
+  const evalRes=await advisor.evaluate({
+    conversationId:'default',
+    userText:'你能看到我当前在做的项目是什么吗？',
+    assistantText:'最近有改动痕迹的项目是 becoming，它的 .gitignore 今天有更新，另外还有 creative-workshop 等项目目录。'
+  });
+  assert.equal(evalRes.suggested,false,'Advisor must block recycling stale pending suggestion on unrelated turn');
+  assert.equal(evalRes.reason,'unrelated_pending_recycle');
+
+  // After 2 subsequent turns without that suggestion, recentPendingSuggestions drops it completely
+  store.append('你能看到我当前在做的项目是什么吗？','最近改动的是 becoming 项目。',[],'default');
+  store.append('帮我看下 README','已读取 README 内容。',[],'default');
+  assert.equal(archives.recentPendingSuggestions('default',4).length,0,'Pending suggestions older than 2 turns should expire from prompt context');
+  store.db.close();
+});

@@ -1,12 +1,14 @@
 import {spawn} from 'node:child_process';
 import {existsSync,readFileSync,statSync} from 'node:fs';
-import {dirname,join,resolve} from 'node:path';
+import {delimiter,dirname,join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const __dirname=dirname(fileURLToPath(import.meta.url));
 const desktopDir=resolve(__dirname,'..');
+const electronCli=join(desktopDir,'node_modules','electron','cli.js');
 const electronBin=join(desktopDir,'node_modules','.bin',process.platform==='win32'?'electron.cmd':'electron');
-if(!existsSync(electronBin)){
+const useNodeCli=existsSync(electronCli);
+if(!useNodeCli&&!existsSync(electronBin)){
   console.error('Electron binary not found. Run: npm --prefix desktop install');
   process.exit(1);
 }
@@ -33,10 +35,18 @@ if(process.platform==='linux'){
 }
 args.push('.',...process.argv.slice(2));
 
-const child=spawn(electronBin,args,{
+// Ensure child processes (and any #!/usr/bin/env node wrappers) always find the active Node binary even when launched from GUI .desktop entries without nvm/fnm in PATH.
+const nodeDir=dirname(process.execPath);
+const existingPath=process.env.PATH||'';
+const pathEntries=existingPath.split(delimiter).filter(Boolean);
+const childPath=pathEntries.includes(nodeDir)?existingPath:[nodeDir,...pathEntries].join(delimiter);
+
+const spawnCmd=useNodeCli?process.execPath:electronBin;
+const spawnArgs=useNodeCli?[electronCli,...args]:args;
+const child=spawn(spawnCmd,spawnArgs,{
   cwd:desktopDir,
   stdio:'inherit',
-  env:{...process.env,BECOMING_NODE_BIN:process.execPath}
+  env:{...process.env,PATH:childPath,BECOMING_NODE_BIN:process.execPath}
 });
 for(const sig of ['SIGINT','SIGTERM']){
   process.on(sig,()=>{

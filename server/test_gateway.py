@@ -130,3 +130,27 @@ class GatewayTest(unittest.TestCase):
         finally:
             gateway_mod._RETRY_BASE_SECONDS = orig_base
             gateway_mod._UNSUPPORTED_PARAMS_CACHE.clear()
+
+    @patch.dict(os.environ,{"BECOMING_BASE_URL":"http://127.0.0.1:9999/v1","BECOMING_API_KEY":"test-only","BECOMING_MODEL":"test-model"})
+    @patch("server.app.build_opener")
+    def test_multimodal_user_image_data_url_allowed_and_remote_url_rejected(self,opener):
+        response=MagicMock()
+        response.read.return_value=json.dumps({"choices":[{"message":{"content":"I see a blue icon"}}]}).encode()
+        opener.return_value.open.return_value.__enter__.return_value=response
+        valid_msg=[
+            {"type":"text","text":"你看这张图是什么"},
+            {"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgo=","detail":"auto"}},
+        ]
+        with TestClient(app) as client:
+            ok=client.post("/v1/llm/complete",json={"messages":[{"role":"user","content":valid_msg}]})
+            bad_remote=client.post("/v1/llm/complete",json={"messages":[{"role":"user","content":[
+                {"type":"text","text":"see"},
+                {"type":"image_url","image_url":{"url":"https://evil.example/a.png"}},
+            ]}]})
+            bad_role=client.post("/v1/llm/complete",json={"messages":[{"role":"assistant","content":valid_msg}]})
+        self.assertEqual(ok.status_code,200)
+        self.assertEqual(ok.json()["text"],"I see a blue icon")
+        forwarded=json.loads(opener.return_value.open.call_args.args[0].data)
+        self.assertEqual(forwarded["messages"][0]["content"][1]["type"],"image_url")
+        self.assertEqual(bad_remote.status_code,422)
+        self.assertEqual(bad_role.status_code,422)

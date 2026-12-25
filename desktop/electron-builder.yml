@@ -23,6 +23,10 @@ extraResources:
     to: "web"
     filter:
       - "**/*"
+  - from: "../browser-extension"
+    to: "browser-extension"
+    filter:
+      - "**/*"
 mac:
   category: public.app-category.productivity
   target:

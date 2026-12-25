@@ -40,6 +40,7 @@ cpSync(join(desktopDir,'scripts'),join(stageDir,'desktop','scripts'),{recursive:
 cpSync(join(desktopDir,'package.json'),join(stageDir,'desktop','package.json'));
 cpSync(join(repoRoot,'agent-runtime'),join(stageDir,'agent-runtime'),{recursive:true,filter:filterCopy});
 cpSync(join(repoRoot,'web'),join(stageDir,'web'),{recursive:true,filter:filterCopy});
+cpSync(join(repoRoot,'browser-extension'),join(stageDir,'browser-extension'),{recursive:true,filter:filterCopy});
 
 writeFileSync(join(stageDir,'README.txt'),`Becoming Desktop Companion v${version} (${platform}-${arch})
 =======================================================

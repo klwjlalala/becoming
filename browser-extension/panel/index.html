@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Becoming 浏览器助手</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <img class="brand-icon" src="../icons/icon32.png" alt="Becoming">
+        <div class="brand-text">
+          <strong>Becoming 浏览器助手</strong>
+          <span class="status-line" id="status-line">
+            <span class="dot" id="status-dot"></span>
+            <span id="status-text">正在连接…</span>
+          </span>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button class="icon-btn" id="btn-takeover" type="button" title="接管或恢复浏览器控制" hidden>接管</button>
+        <button class="icon-btn" id="btn-open-web" type="button" title="打开完整网页版（数据同步）">网页版</button>
+        <button class="icon-btn" id="btn-settings" type="button" title="连接设置">设置</button>
+      </div>
+    </header>
+
+    <div class="context-bar" id="context-bar">
+      <span class="surface-badge">浏览器模式 · 视觉+控页</span>
+      <span class="active-tab-pill" id="active-tab-pill" title="当前浏览器标签页">等待读取标签页…</span>
+    </div>
+
+    <section class="drawer" id="settings-drawer" hidden>
+      <div class="field">
+        <label for="server-url">Becoming 服务地址</label>
+        <div class="row">
+          <input id="server-url" type="url" placeholder="http://127.0.0.1:4310">
+          <button class="primary-btn" id="btn-save-server" type="button">保存并重连</button>
+        </div>
+      </div>
+      <div class="meta-note" id="surface-meta-note">
+        与网页版共享同一份记忆、对话与成长数据，但仅在浏览器插件侧边栏加载浏览器操控工具。
+      </div>
+      <div class="row end">
+        <button class="ghost-btn" id="btn-release-control" type="button">释放所有托管标签</button>
+        <button class="ghost-btn danger" id="btn-logout" type="button" hidden>退出登录</button>
+      </div>
+    </section>
+
+    <section class="auth-card" id="auth-card" hidden>
+      <h3>登录 Becoming 账号</h3>
+      <p>登录后将与网页版同步对话、长期记忆与个人理解。</p>
+      <form id="login-form">
+        <input id="login-identifier" type="text" placeholder="手机号或邮箱" required autocomplete="username">
+        <input id="login-password" type="password" placeholder="密码" required autocomplete="current-password">
+        <div class="auth-error" id="auth-error" hidden></div>
+        <button class="primary-btn full" type="submit" id="btn-login-submit">登录并连接插件</button>
+      </form>
+    </section>
+
+    <main class="messages" id="messages" aria-live="polite"></main>
+
+    <div class="quick-prompts" id="quick-prompts">
+      <button type="button" class="chip" data-prompt="请先观察我当前打开的网页，帮我提炼核心重点。">总结当前网页</button>
+      <button type="button" class="chip" data-prompt="请列出我当前浏览器里打开的所有标签页，并帮我整理分类。">整理标签页</button>
+      <button type="button" class="chip" data-prompt="帮我观察当前页面有哪些可操作入口，但先别点击。">查看可操作元素</button>
+    </div>
+
+    <footer class="composer">
+      <textarea id="composer-input" rows="2" placeholder="输入指令，例如：帮我在这个网页里找一下最新文档并总结…"></textarea>
+      <div class="composer-bar">
+        <span class="composer-hint" id="composer-hint">Enter 发送 · Shift+Enter 换行</span>
+        <div class="row">
+          <button class="ghost-btn danger" id="btn-stop" type="button" hidden>停止</button>
+          <button class="primary-btn" id="btn-send" type="button">发送</button>
+        </div>
+      </div>
+    </footer>
+  </div>
+  <script type="module" src="panel.js"></script>
+</body>
+</html>

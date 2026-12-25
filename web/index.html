@@ -7,8 +7,8 @@
   <meta name="description" content="一个以你真实生活为中心，支持自我探索、学习、实践与回顾的个人成长空间。">
   <title>成为更好的自己</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231677FF'/%3E%3Cg fill='none' stroke='%23FFFFFF' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round' transform='translate(4 4)'%3E%3Cpath d='M12 21v-8'/%3E%3Cpath d='M12 13C6 13 4 9 4 5c4 0 8 2 8 8Z'/%3E%3Cpath d='M12 15c0-5 3-8 8-9 0 5-2 9-8 9Z'/%3E%3C/g%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/style.css?v=20261224-2">
-  <link rel="stylesheet" href="/modules.css?v=20261224-2">
+  <link rel="stylesheet" href="/style.css?v=20261224-10">
+  <link rel="stylesheet" href="/modules.css?v=20261224-10">
 </head>
 <body>
   <div class="app-shell">
@@ -26,16 +26,23 @@
       </div>
       <div class="header-actions">
         <button class="focus-mini-pill" id="focus-mini-pill" type="button" hidden aria-label="返回专注计时"><span class="focus-mini-dot" aria-hidden="true"></span><span class="focus-mini-text">专注中 25:00</span></button>
-        <button class="companion-pulse-pill" id="companion-pulse-pill" type="button" aria-label="今日陪伴动态" title="今日陪伴动态与本地活动感知">
-          <span class="companion-pulse-dot" id="companion-pulse-dot" aria-hidden="true"></span>
-          <span class="companion-pulse-text" id="companion-pulse-text">今日动态</span>
-        </button>
         <button class="header-icon-button" id="theme-toggle" type="button" aria-label="切换深色模式" title="切换外观">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 15.5A8.5 8.5 0 0 1 8.5 3.5 8.5 8.5 0 1 0 20.5 15.5Z"/></svg>
         </button>
         <button class="header-icon-button" id="settings-button" type="button" aria-label="设置" title="设置">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19 13.5v-3l-2-.7-.7-1.7.9-1.9-2.1-2.1-1.9.9-1.7-.7-.7-2h-3l-.7 2-1.7.7-1.9-.9-2.1 2.1.9 1.9-.7 1.7-2 .7v3l2 .7.7 1.7-.9 1.9 2.1 2.1 1.9-.9 1.7.7.7 2h3l.7-2 1.7-.7 1.9.9 2.1-2.1-.9-1.9.7-1.7 2-.7Z"/></svg>
         </button>
+        <div class="desktop-window-controls" id="desktop-window-controls" hidden aria-label="窗口控制">
+          <button class="header-icon-button desktop-win-btn" id="desktop-win-min" type="button" aria-label="最小化" title="最小化">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
+          </button>
+          <button class="header-icon-button desktop-win-btn" id="desktop-win-max" type="button" aria-label="最大化" title="最大化">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5.5" y="5.5" width="13" height="13" rx="1.8"/></svg>
+          </button>
+          <button class="header-icon-button desktop-win-btn desktop-win-close" id="desktop-win-close" type="button" aria-label="关闭窗口" title="关闭到托盘">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+          </button>
+        </div>
       </div>
     </header>
 
@@ -139,10 +146,15 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6.5 13.5 12 19l5.5-5.5"/></svg>
           </button>
           <form class="composer" id="chat-form">
-            <div class="composer-shell">
+            <div class="composer-shell" id="composer-shell">
+              <div class="composer-attachments" id="composer-attachments" hidden aria-label="待发送附件"></div>
               <textarea id="message" rows="1" placeholder="聊聊此刻的想法…" aria-label="输入消息"></textarea>
               <div class="composer-footer">
                 <div class="composer-tools" id="composer-tools">
+                  <input type="file" id="chat-file-input" hidden multiple accept=".txt,.md,.markdown,.csv,.tsv,.json,.jsonl,.yaml,.yml,.toml,.ini,.xml,.html,.htm,.css,.js,.mjs,.cjs,.ts,.tsx,.jsx,.py,.go,.rs,.java,.c,.cpp,.h,.hpp,.sh,.sql,.log,.docx,.xlsx,.pptx,.pdf,.png,.jpg,.jpeg,.webp,.gif">
+                  <button class="composer-upload-btn" id="chat-file-upload-btn" type="button" aria-label="上传文件" title="上传文件（支持文本、代码、Word、Excel、PPT、PDF 和图片，也可拖拽或粘贴）">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                  </button>
                   <button class="composer-scene-btn" id="learning-merge-notes-btn" type="button" hidden aria-label="AI 提炼本轮合并进笔记" title="AI 提炼本轮对话要点并合并进学习笔记">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.4L18.2 9l-4.4 1.8L12 15.2l-1.8-4.4L5.8 9l4.4-1.6L12 3Z"/><path d="M5 19h14"/></svg>
                     <span>AI 提炼本轮合并进笔记</span>
@@ -166,7 +178,6 @@
                             <span class="model-popover-icon-caption">快速</span>
                           </button>
                           <div class="model-popover-center">
-                            <div class="model-popover-effort-title" id="popover-effort-title" data-effort="high">思考深度：高 · 深度思考</div>
                             <button class="model-popover-model-btn" id="popover-model-entry" type="button" aria-label="选择对话模型">
                               <span id="popover-model-name">默认模型</span>
                               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 6.5 5.5 5.5-5.5 5.5"/></svg>
@@ -587,6 +598,11 @@
           <div class="push-delivery-list" id="push-delivery-list"></div>
         </section>
         <section class="settings-section">
+          <h3>桌面陪伴与更新</h3>
+          <p class="push-section-desc">活动感知在后台静默运行，仅保存在本机。可在此查看今日动态、管理授权工作区目录、配置云端后端或检查版本更新。</p>
+          <button class="secondary-button" id="settings-open-companion" type="button">打开桌面陪伴与更新设置</button>
+        </section>
+        <section class="settings-section">
           <h3>模型服务</h3>
           <p id="settings-model-status" role="status">正在检查模型服务状态…</p>
           <button class="secondary-button" id="settings-model-test" type="button">测试模型连接</button>
@@ -820,15 +836,36 @@
         </section>
         <section class="companion-section" id="companion-workspace-section">
           <div class="companion-section-head">
-            <h3>授权本地项目目录（可选）</h3>
-            <button class="subtle-button" id="companion-pick-workspace" type="button">添加项目文件夹</button>
+            <h3>本机文件读写与项目目录</h3>
+            <button class="subtle-button" id="companion-pick-workspace" type="button">添加常用项目目录</button>
           </div>
-          <p class="companion-subhint">仅在你显式添加的目录内读取近期文件改动与 Git 提交标题，绝不扫描其他目录或 .env 密钥文件。</p>
+          <label class="push-inline-field">
+            <span>本地文件读写范围</span>
+            <select id="companion-local-fs-mode" aria-label="本地文件读写范围">
+              <option value="full">完整本地读写（可浏览、读取、创建和修改本机文件）</option>
+              <option value="workspace">仅限下方授权项目目录</option>
+              <option value="off">关闭本地文件读写</option>
+            </select>
+          </label>
+          <p class="companion-subhint">自动保护 SSH/云密钥目录、系统核心目录与 Becoming 自身运行配置。下方可按需固定重点关注的项目文件夹。</p>
           <div class="companion-workspace-list" id="companion-workspace-list"></div>
           <form class="companion-workspace-manual" id="companion-workspace-manual" hidden>
             <input type="text" id="companion-workspace-path" aria-label="本地项目目录绝对路径" placeholder="输入绝对路径，例如 /home/user/projects/app">
             <button class="subtle-button" type="submit">添加</button>
           </form>
+        </section>
+        <section class="companion-section" id="companion-browser-section" hidden>
+          <div class="companion-section-head">
+            <h3>浏览器插件桥接（本地服务）</h3>
+            <span class="archive-count-pill" id="companion-browser-badge">未连接</span>
+          </div>
+          <p class="companion-subhint" id="companion-browser-hint">桌面端已启动本地服务，加载 Becoming Chrome 扩展并连接到此地址后，桌面端与浏览器侧边栏可同步对话并协同操控浏览器。</p>
+          <div class="companion-cloud-actions">
+            <input type="text" id="companion-browser-url" readonly aria-label="桌面端本地服务地址" value="http://127.0.0.1:4310">
+            <button class="subtle-button" id="companion-browser-copy" type="button">复制地址</button>
+            <button class="subtle-button" id="companion-browser-open-dir" type="button" hidden>打开扩展目录</button>
+            <button class="subtle-button" id="companion-browser-refresh" type="button">刷新状态</button>
+          </div>
         </section>
         <section class="companion-section" id="companion-cloud-section" hidden>
           <div class="companion-section-head">
@@ -857,7 +894,24 @@
       </div>
     </div>
   </dialog>
-  <script type="module" src="/app.js?v=20261224-2"></script>
-  <script type="module" src="/product.js?v=20261224-2"></script>
+  <dialog class="search-dialog frosted-dialog file-preview-dialog" id="file-preview-dialog" aria-label="文件预览">
+    <div class="search-panel frosted-dialog-panel">
+      <header class="archive-modal-topbar modal-frosted-topbar">
+        <div class="archive-modal-title-row">
+          <h2 id="file-preview-title">文件预览</h2>
+          <span class="archive-count-pill" id="file-preview-meta"></span>
+        </div>
+        <div class="archive-modal-topbar-actions">
+          <a class="subtle-button" id="file-preview-download" href="#" download>下载原文件</a>
+          <button class="archive-topbar-btn" id="file-preview-close" type="button" aria-label="关闭" title="关闭">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </header>
+      <div class="frosted-dialog-body file-preview-body" id="file-preview-body"></div>
+    </div>
+  </dialog>
+  <script type="module" src="/app.js?v=20261224-10"></script>
+  <script type="module" src="/product.js?v=20261224-10"></script>
 </body>
 </html>

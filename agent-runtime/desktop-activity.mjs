@@ -170,22 +170,30 @@ export class DesktopCompanionStore{
         blocked_apps TEXT NOT NULL DEFAULT '[]',
         workspace_roots TEXT NOT NULL DEFAULT '[]',
         timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai',
+        local_fs_access_mode TEXT NOT NULL DEFAULT 'full',
         updated_at TEXT NOT NULL
       );
     `);
+    const settingCols=this.db.prepare('PRAGMA table_info(desktop_settings)').all().map(c=>c.name);
+    if(!settingCols.includes('local_fs_access_mode')){
+      this.db.exec("ALTER TABLE desktop_settings ADD COLUMN local_fs_access_mode TEXT NOT NULL DEFAULT 'full'");
+    }
   }
 
   getSettings(){
-    const row=this.db.prepare('SELECT tracking_enabled,blocked_apps,workspace_roots,timezone,updated_at FROM desktop_settings WHERE id=1').get();
+    const row=this.db.prepare('SELECT tracking_enabled,blocked_apps,workspace_roots,timezone,local_fs_access_mode,updated_at FROM desktop_settings WHERE id=1').get();
     if(!row){
       return {
         tracking_enabled:true,
         blocked_apps:[],
         workspace_roots:[],
         timezone:'Asia/Shanghai',
+        local_fs_access_mode:this.allowLocalWorkspace?'full':'off',
         updated_at:null
       };
     }
+    const rawMode=typeof row.local_fs_access_mode==='string'?row.local_fs_access_mode.trim():'full';
+    const localFsMode=!this.allowLocalWorkspace?'off':(['full','workspace','off'].includes(rawMode)?rawMode:'full');
     return {
       tracking_enabled:Boolean(row.tracking_enabled),
       blocked_apps:parseJsonArray(row.blocked_apps).filter(x=>typeof x==='string'&&x.trim()).slice(0,50),
@@ -193,6 +201,7 @@ export class DesktopCompanionStore{
         ?parseJsonArray(row.workspace_roots).filter(x=>typeof x==='string'&&x.trim()).slice(0,12)
         :[],
       timezone:typeof row.timezone==='string'&&row.timezone.trim()?row.timezone:'Asia/Shanghai',
+      local_fs_access_mode:localFsMode,
       updated_at:row.updated_at
     };
   }
@@ -247,17 +256,27 @@ export class DesktopCompanionStore{
       timezone=patch.timezone.trim();
     }
 
+    let local_fs_access_mode=current.local_fs_access_mode;
+    if(Object.hasOwn(patch,'local_fs_access_mode')){
+      if(!this.allowLocalWorkspace)throw Error('Local filesystem access is only available in single-user desktop mode');
+      if(typeof patch.local_fs_access_mode!=='string'||!['full','workspace','off'].includes(patch.local_fs_access_mode)){
+        throw Error('Invalid local_fs_access_mode');
+      }
+      local_fs_access_mode=patch.local_fs_access_mode;
+    }
+
     const now=new Date().toISOString();
     this.db.prepare(`
-      INSERT INTO desktop_settings(id,tracking_enabled,blocked_apps,workspace_roots,timezone,updated_at)
-      VALUES(1,?,?,?,?,?)
+      INSERT INTO desktop_settings(id,tracking_enabled,blocked_apps,workspace_roots,timezone,local_fs_access_mode,updated_at)
+      VALUES(1,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET
         tracking_enabled=excluded.tracking_enabled,
         blocked_apps=excluded.blocked_apps,
         workspace_roots=excluded.workspace_roots,
         timezone=excluded.timezone,
+        local_fs_access_mode=excluded.local_fs_access_mode,
         updated_at=excluded.updated_at
-    `).run(tracking_enabled?1:0,JSON.stringify(blocked_apps),JSON.stringify(workspace_roots),timezone,now);
+    `).run(tracking_enabled?1:0,JSON.stringify(blocked_apps),JSON.stringify(workspace_roots),timezone,local_fs_access_mode,now);
     return this.getSettings();
   }
 
@@ -536,7 +555,10 @@ export class DesktopCompanionStore{
       return {
         configured:false,
         roots:[],
-        message:'尚未授权任何本地工作目录。用户可在桌面助手「今日动态」面板中添加允许查看的项目文件夹后，再汇总今日代码/文档改动。'
+        local_fs_access_mode:settings.local_fs_access_mode,
+        message:settings.local_fs_access_mode==='full'
+          ?'未单独固定工作区列表，但当前已开启完整本地文件读写，你可以直接调用 local_find_files 或 local_list_dir 查看用户电脑上的项目目录与近期修改文件。'
+          :'尚未授权任何本地工作目录。用户可在「设置 → 桌面陪伴与更新」中添加允许查看的项目文件夹或开启完整本地读写。'
       };
     }
     const safeHours=Math.max(1,Math.min(168,Number(hours)||24));

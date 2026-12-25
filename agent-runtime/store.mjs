@@ -1,6 +1,6 @@
 import {DatabaseSync} from 'node:sqlite';
 import {randomUUID} from 'node:crypto';
-function withBlocks(row){if(!row)return row;let content_blocks=[];try{const parsed=JSON.parse(row.assistant_blocks||'[]');if(Array.isArray(parsed))content_blocks=parsed;}catch{}const {assistant_blocks,...rest}=row;return {...rest,content_blocks};}
+function withBlocks(row){if(!row)return row;let content_blocks=[],user_attachments=[];try{const parsed=JSON.parse(row.assistant_blocks||'[]');if(Array.isArray(parsed))content_blocks=parsed;}catch{}try{const parsedAtt=JSON.parse(row.user_attachments||'[]');if(Array.isArray(parsedAtt))user_attachments=parsedAtt;}catch{}const {assistant_blocks,user_attachments:_ua,...rest}=row;return {...rest,content_blocks,user_attachments};}
 export class Store {
   constructor(path){
     this.db=new DatabaseSync(path);
@@ -54,6 +54,7 @@ export class Store {
 
     if(!this.db.prepare('PRAGMA table_info(turns)').all().some(c=>c.name==='conversation_id'))this.db.exec("ALTER TABLE turns ADD COLUMN conversation_id TEXT NOT NULL DEFAULT 'default'");
     if(!this.db.prepare('PRAGMA table_info(turns)').all().some(c=>c.name==='assistant_blocks'))this.db.exec("ALTER TABLE turns ADD COLUMN assistant_blocks TEXT NOT NULL DEFAULT '[]'");
+    if(!this.db.prepare('PRAGMA table_info(turns)').all().some(c=>c.name==='user_attachments'))this.db.exec("ALTER TABLE turns ADD COLUMN user_attachments TEXT NOT NULL DEFAULT '[]'");
     const jobCols=this.db.prepare('PRAGMA table_info(background_jobs)').all().map(c=>c.name);
     if(!jobCols.includes('priority'))this.db.exec('ALTER TABLE background_jobs ADD COLUMN priority INTEGER NOT NULL DEFAULT 0');
     if(!jobCols.includes('next_retry_at'))this.db.exec('ALTER TABLE background_jobs ADD COLUMN next_retry_at TEXT');
@@ -114,14 +115,16 @@ export class Store {
   instructionSourceIds(conversationId='default'){this.requireConversation(conversationId);return this.db.prepare('SELECT source_turn_id FROM conversation_instruction_sources WHERE conversation_id=? ORDER BY created_at,source_turn_id').all(conversationId).map(row=>row.source_turn_id);}
   deleteConversation(id){this.requireConversation(id);return this.transaction(()=>{this.db.prepare('DELETE FROM conversation_instructions WHERE conversation_id=?').run(id);this.db.prepare('DELETE FROM conversation_instruction_sources WHERE conversation_id=?').run(id);this.db.prepare('DELETE FROM turns WHERE conversation_id=?').run(id);if(id!=='default')this.db.prepare('DELETE FROM conversations WHERE id=?').run(id);});}
   requestTurn(requestId){if(typeof requestId!=='string'||!requestId)return null;const row=this.db.prepare('SELECT turn_id FROM turn_requests WHERE request_id=?').get(requestId);return row?this.turn(row.turn_id):null;}
-  append(user,assistant,kinds=[],conversationId='default',requestId=null,instructionUpdate=null,blocks=[]){
+  append(user,assistant,kinds=[],conversationId='default',requestId=null,instructionUpdate=null,blocks=[],userAttachments=[]){
     this.requireConversation(conversationId);
     if(!Array.isArray(blocks)||blocks.length>16)throw Error('Invalid content blocks');
     const blockJson=JSON.stringify(blocks);if(blockJson.length>128000)throw Error('Content blocks too large');
+    if(!Array.isArray(userAttachments)||userAttachments.length>10)throw Error('Invalid user attachments');
+    const attachJson=JSON.stringify(userAttachments);if(attachJson.length>32000)throw Error('User attachments too large');
     return this.transaction(()=>{
       if(requestId){const existing=this.db.prepare('SELECT turn_id FROM turn_requests WHERE request_id=?').get(requestId);if(existing)return this.turn(existing.turn_id);}
       const t={id:randomUUID(),user,assistant,created_at:new Date().toISOString(),conversation_id:conversationId};
-      this.db.prepare('INSERT INTO turns(id,user,assistant,assistant_blocks,created_at,conversation_id) VALUES(?,?,?,?,?,?)').run(t.id,t.user,assistant,blockJson,t.created_at,conversationId);
+      this.db.prepare('INSERT INTO turns(id,user,assistant,assistant_blocks,user_attachments,created_at,conversation_id) VALUES(?,?,?,?,?,?,?)').run(t.id,t.user,assistant,blockJson,attachJson,t.created_at,conversationId);
       if(requestId)this.db.prepare('INSERT INTO turn_requests(request_id,turn_id) VALUES(?,?)').run(requestId,t.id);
       if(instructionUpdate){
         const content=instructionUpdate.content;
@@ -133,17 +136,17 @@ export class Store {
       }
       const insert=this.db.prepare('INSERT INTO background_jobs(turn_id,kind,priority) VALUES(?,?,?)');
       for(const spec of kinds)insert.run(t.id,typeof spec==='string'?spec:spec.kind,typeof spec==='string'?0:spec.priority);
-      return {...t,content_blocks:blocks};
+      return {...t,content_blocks:blocks,user_attachments:userAttachments};
     });
   }
-  history(limit=12,conversationId='default'){this.requireConversation(conversationId);return this.db.prepare('SELECT id,user,assistant,assistant_blocks,created_at,conversation_id FROM turns WHERE conversation_id=? ORDER BY rowid DESC LIMIT ?').all(conversationId,limit).reverse().map(withBlocks);}
+  history(limit=12,conversationId='default'){this.requireConversation(conversationId);return this.db.prepare('SELECT id,user,assistant,assistant_blocks,user_attachments,created_at,conversation_id FROM turns WHERE conversation_id=? ORDER BY rowid DESC LIMIT ?').all(conversationId,limit).reverse().map(withBlocks);}
   historyPage(limit=80,conversationId='default',before=null){
     this.requireConversation(conversationId);
     if(!Number.isInteger(limit)||limit<1||limit>200)throw Error('Invalid page size');
     if(before!==null&&(!Number.isSafeInteger(before)||before<1))throw Error('Invalid cursor');
     const rows=before===null
-      ?this.db.prepare('SELECT rowid AS cursor,id,user,assistant,assistant_blocks,created_at,conversation_id FROM turns WHERE conversation_id=? ORDER BY rowid DESC LIMIT ?').all(conversationId,limit+1)
-      :this.db.prepare('SELECT rowid AS cursor,id,user,assistant,assistant_blocks,created_at,conversation_id FROM turns WHERE conversation_id=? AND rowid<? ORDER BY rowid DESC LIMIT ?').all(conversationId,before,limit+1);
+      ?this.db.prepare('SELECT rowid AS cursor,id,user,assistant,assistant_blocks,user_attachments,created_at,conversation_id FROM turns WHERE conversation_id=? ORDER BY rowid DESC LIMIT ?').all(conversationId,limit+1)
+      :this.db.prepare('SELECT rowid AS cursor,id,user,assistant,assistant_blocks,user_attachments,created_at,conversation_id FROM turns WHERE conversation_id=? AND rowid<? ORDER BY rowid DESC LIMIT ?').all(conversationId,before,limit+1);
     const has_more=rows.length>limit,selected=rows.slice(0,limit).reverse();
     return {turns:selected.map(withBlocks),has_more,before:selected.length?selected[0].cursor:null};
   }
@@ -153,8 +156,8 @@ export class Store {
     const target=this.db.prepare('SELECT rowid AS cursor FROM turns WHERE id=? AND conversation_id=?').get(id,conversationId);
     if(!target)return null;
     const leftCount=Math.floor(limit/2),rightCount=limit-leftCount;
-    const left=this.db.prepare('SELECT rowid AS cursor,id,user,assistant,assistant_blocks,created_at,conversation_id FROM turns WHERE conversation_id=? AND rowid<=? ORDER BY rowid DESC LIMIT ?').all(conversationId,target.cursor,leftCount);
-    const right=this.db.prepare('SELECT rowid AS cursor,id,user,assistant,assistant_blocks,created_at,conversation_id FROM turns WHERE conversation_id=? AND rowid>? ORDER BY rowid ASC LIMIT ?').all(conversationId,target.cursor,rightCount);
+    const left=this.db.prepare('SELECT rowid AS cursor,id,user,assistant,assistant_blocks,user_attachments,created_at,conversation_id FROM turns WHERE conversation_id=? AND rowid<=? ORDER BY rowid DESC LIMIT ?').all(conversationId,target.cursor,leftCount);
+    const right=this.db.prepare('SELECT rowid AS cursor,id,user,assistant,assistant_blocks,user_attachments,created_at,conversation_id FROM turns WHERE conversation_id=? AND rowid>? ORDER BY rowid ASC LIMIT ?').all(conversationId,target.cursor,rightCount);
     const oldest=left.at(-1)?.cursor??null,newest=right.at(-1)?.cursor??left[0]?.cursor??null;
     const has_more_before=oldest!==null&&!!this.db.prepare('SELECT 1 FROM turns WHERE conversation_id=? AND rowid<? LIMIT 1').get(conversationId,oldest);
     const has_more_after=newest!==null&&!!this.db.prepare('SELECT 1 FROM turns WHERE conversation_id=? AND rowid>? LIMIT 1').get(conversationId,newest);
@@ -169,9 +172,9 @@ export class Store {
     if(from){clauses.push('substr(created_at,1,10)>=?');args.push(from);}
     if(to){clauses.push('substr(created_at,1,10)<=?');args.push(to);}
     args.push(limit);
-    return this.db.prepare('SELECT rowid AS cursor,id,user,assistant,assistant_blocks,created_at,conversation_id FROM turns WHERE '+clauses.join(' AND ')+' ORDER BY rowid DESC LIMIT ?').all(...args).map(withBlocks);
+    return this.db.prepare('SELECT rowid AS cursor,id,user,assistant,assistant_blocks,user_attachments,created_at,conversation_id FROM turns WHERE '+clauses.join(' AND ')+' ORDER BY rowid DESC LIMIT ?').all(...args).map(withBlocks);
   }
-  turn(id){return withBlocks(this.db.prepare('SELECT id,user,assistant,assistant_blocks,created_at,conversation_id FROM turns WHERE id=?').get(id));}
+  turn(id){return withBlocks(this.db.prepare('SELECT id,user,assistant,assistant_blocks,user_attachments,created_at,conversation_id FROM turns WHERE id=?').get(id));}
   jobs(turnId){return turnId?this.db.prepare('SELECT * FROM background_jobs WHERE turn_id=? ORDER BY id').all(turnId):this.db.prepare('SELECT * FROM background_jobs ORDER BY id DESC LIMIT 200').all();}
   claim(now=Date.now()){
     const nowIso=new Date(now).toISOString();

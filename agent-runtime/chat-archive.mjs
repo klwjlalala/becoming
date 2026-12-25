@@ -319,7 +319,7 @@ export class ChatArchiveStore {
         .map(row => row.suggestion_id)
     );
     const rows = this.db
-      .prepare('SELECT assistant_blocks FROM turns WHERE conversation_id=? ORDER BY rowid DESC LIMIT 6')
+      .prepare('SELECT assistant_blocks FROM turns WHERE conversation_id=? ORDER BY rowid DESC LIMIT 2')
       .all(conversationId);
     const pending = [];
     const seenTitles = new Set();
@@ -364,7 +364,7 @@ export class ChatArchiveStore {
         return `- 「${block.title}」（${cat}，${modeHint}）：${block.summary || ''}`;
       });
       sections.push(
-        '【最近待用户确认的归档建议（尚未保存，不可作为 mode="update" 的 target_id；如本轮继续深化请用 mode="create" 且不填 target_id 整合为 1 条完整建议）】\n' +
+        '【最近待用户确认的归档建议（仅供参考，尚未保存，不可作为 mode="update" 的 target_id；切勿在无关话题的回复中重复推送旧建议，只有本轮用户主动深化该主题并产生实质新内容时才整合提出）】\n' +
         lines.join('\n')
       );
     }
@@ -556,20 +556,63 @@ const ARCHIVE_ADVISOR_SYSTEM = `你是 Becoming 对话成果归档判断器。�
 【何时应返回 should_archive: false】
 - 普通打招呼、寒暄、简短附和（如“好的”“早安”“晚安”）
 - 纯情绪陪伴/倾诉，没有沉淀出可回看的想法、洞察或行动框架
-- 一次性琐碎查询（如查天气、简单算术、单句事实查询），没有长期留存价值
-- 助手本轮主要在反问澄清，尚未给出具体想法、洞察或方案
+- 一次性琐碎查询（如查天气、简单算术、单句事实查询、查看当前本地项目/目录状态），没有长期留存价值
+- 助手本轮主要在反问澄清或提示缺少权限，尚未给出具体想法、洞察或方案
 - 内容与已有归档卡片高度重复，没有实质新增或修订
+- 【极重要】本轮已切换到其他话题，与【最近待确认的归档建议】无关——用户没点击保存就说明暂时不想保存，绝不要把旧的待确认建议在新的无关对话下面再推一遍！
 
 【新建 vs 合并更新原则】
 - 必须先对照【已有归档卡片】：属于某张已有卡片的附加细节、子步骤、边界修正或迭代升级，必须用 mode: "update" 合并进对应卡片，避免零散碎片化。
 - 若本轮提出了一个独立的新方向、新概念或新主题（哪怕同属一个大项目，例如在现有工具型首版方案之外提出全新的愿景级创意方向），应使用 mode: "create" 独立成卡，不要生硬塞进不匹配的旧卡片。
-- 若本轮延续深化了【最近待确认的归档建议】，直接整合成 1 份完整建议（涵盖前序与本轮要点）。
+- 只有当【本轮对话】确实在延续深化【最近待确认的归档建议】并新增了实质信息时，才整合为 1 份更完整的建议；若本轮未讨论该主题，严禁重复建议旧主题。
 
 【输出要求】
 严格只输出一个 JSON 对象，不要附加任何解释或 Markdown 代码块：
 - 不需要归档时：{"should_archive":false,"reason":"简短原因"}
 - 需要归档时：
 {"should_archive":true,"mode":"create或update","target_id":"update时填已有卡片精确id，create时填null","category":"idea|plan|insight|decision|note","title":"精炼有记忆点的标题（建议8-26字，不加前缀）","summary":"一句话核心总结（20-90字）","content":"完整、独立、结构清晰的Markdown正文（提炼核心价值，而非机械粘贴聊天废话）","change_note":"简短说明值得留存的原因或本次补充修改了什么（不超过60字）"}`;
+
+export function isStaleOrUnrelatedSuggestion({title = '', summary = '', content = '', userText = '', assistantText = '', pending = []} = {}) {
+  const titleNorm = String(title || '').trim().toLowerCase().replace(/\s+/g, '');
+  const turnTokens = tokenizeArchiveText(`${userText || ''} ${assistantText || ''}`);
+  const titleTokens = tokenizeArchiveText(title);
+  const summaryTokens = tokenizeArchiveText(summary);
+
+  // Check if this suggestion duplicates or recycles an unconfirmed pending suggestion
+  if (Array.isArray(pending) && pending.length) {
+    for (const prev of pending) {
+      if (!prev || !prev.title) continue;
+      const prevNorm = String(prev.title).trim().toLowerCase().replace(/\s+/g, '');
+      const prevTitleTokens = tokenizeArchiveText(prev.title);
+      const titleSim = tokenMatchStats(titleTokens, prevTitleTokens);
+      const isSamePendingTopic = (titleNorm && titleNorm === prevNorm) || titleSim.ratio >= 0.55;
+      if (!isSamePendingTopic) continue;
+
+      // Reject if the current turn didn't even discuss this pending topic
+      const topicInTurn = tokenMatchStats(titleTokens, turnTokens);
+      if (titleTokens.size >= 2 && topicInTurn.ratio < 0.25) {
+        return 'unrelated_pending_recycle';
+      }
+      // Reject if the content has no meaningful new material over the previous pending suggestion
+      const prevContentTokens = tokenizeArchiveText(`${prev.summary || ''} ${prev.content || ''}`);
+      const nextContentTokens = tokenizeArchiveText(`${summary || ''} ${content || ''}`);
+      const contentSim = tokenMatchStats(nextContentTokens, prevContentTokens);
+      if (contentSim.ratio >= 0.85 && String(content || '').trim().length <= String(prev.content || '').trim().length + 40) {
+        return 'duplicate_pending_suggestion';
+      }
+    }
+  }
+
+  // Reject hallucinated/recycled suggestions whose title + summary have zero grounding in the current turn
+  if (turnTokens.size >= 4 && titleTokens.size >= 2) {
+    const titleInTurn = tokenMatchStats(titleTokens, turnTokens);
+    const bodyInTurn = tokenMatchStats(summaryTokens, turnTokens);
+    if (titleInTurn.shared === 0 && bodyInTurn.ratio < 0.15) {
+      return 'unrelated_to_current_turn';
+    }
+  }
+  return null;
+}
 
 const TRIVIAL_USER_RE = /^(?:好的|好呀|好哒|谢谢|多谢|感谢|明白了|懂了|收到|早安|晚安|午安|你好|嗨|哈喽|哈哈+|嗯+|ok|okay|thanks|thx|hi|hello|bye)[！!。.~～\s]*$/i;
 
@@ -699,6 +742,17 @@ export class ChatArchiveAdvisor {
       if (!title || !summary || !content) return {suggested: false, reason: 'incomplete_fields'};
       if (mode === 'update' && (!rawTargetId || !this.archiveStore.get(rawTargetId, conversationId))) {
         return {suggested: false, reason: 'invalid_target'};
+      }
+      const staleReason = isStaleOrUnrelatedSuggestion({
+        title,
+        summary,
+        content,
+        userText: currentUser,
+        assistantText: currentAssistant,
+        pending
+      });
+      if (staleReason) {
+        return {suggested: false, reason: staleReason};
       }
 
       const suggestion = this.archiveStore.buildSuggestion(

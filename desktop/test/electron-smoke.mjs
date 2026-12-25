@@ -104,7 +104,7 @@ try{
   assert.equal(report.ok,true,'Electron smoke assertions failed: '+JSON.stringify(report));
   assert.equal(report.preloadExposed,true);
   assert.equal(report.nodeNotExposed,true);
-  assert.equal(report.companionPillVisible,true);
+  assert.equal(report.companionPillHidden,true);
   assert.equal(report.companionDialogOpened,true);
   assert.equal(report.manualCheckinWorked,true,'Browser manual check-in failed');
   assert.equal(report.goalPlanCardRendered,true,'goal_plan card did not render');

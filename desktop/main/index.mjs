@@ -1,5 +1,5 @@
 import {app,BrowserWindow,Tray,Menu,Notification,dialog,globalShortcut,ipcMain,nativeImage,powerMonitor,session,shell} from 'electron';
-import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
+import {appendFileSync,existsSync,readFileSync,statSync,writeFileSync,mkdirSync} from 'node:fs';
 import {dirname,join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {DesktopRuntimeLauncher} from './runtime-launcher.mjs';
@@ -9,6 +9,13 @@ import {DesktopConfigStore,DesktopUpdater,testCloudGatewayConnection} from './up
 const __dirname=dirname(fileURLToPath(import.meta.url));
 const repoRoot=resolve(__dirname,'..','..');
 const preloadPath=join(__dirname,'..','preload','index.cjs');
+function resolveBrowserExtensionDir(){
+  if(process.resourcesPath){
+    const packaged=join(process.resourcesPath,'browser-extension');
+    if(existsSync(packaged))return packaged;
+  }
+  return join(repoRoot,'browser-extension');
+}
 const appVersion=(()=>{
   try{return JSON.parse(readFileSync(join(__dirname,'..','package.json'),'utf8')).version||'0.2.0';}
   catch{return '0.2.0';}
@@ -100,6 +107,13 @@ function updateTrayMenu(){
     {label:'复盘我今天做了什么',click:()=>showMainWindow('today-review')},
     {label:'帮我规划一个目标达成路线',click:()=>showMainWindow('goal-plan')},
     {label:'查看今日动态与授权目录',click:()=>showMainWindow('open-companion')},
+    {
+      label:launcher?.webUrl?`打开浏览器扩展目录（本地服务 ${launcher.webUrl}）`:'打开浏览器扩展目录',
+      click:()=>{
+        const extDir=resolveBrowserExtensionDir();
+        if(existsSync(extDir))void shell.openPath(extDir);
+      }
+    },
     {type:'separator'},
     {
       label:trackingEnabled?'暂停桌面活动感知':'恢复桌面活动感知',
@@ -173,12 +187,17 @@ function attachWindowSecurityGuards(win,webUrl){
 }
 
 function createMainWindow(webUrl){
+  const isMac=process.platform==='darwin';
   const win=new BrowserWindow({
     width:1280,
     height:840,
     minWidth:920,
     minHeight:620,
     show:Boolean(SMOKE_OUT),
+    frame:isMac,
+    titleBarStyle:isMac?'hiddenInset':'default',
+    ...(isMac?{trafficLightPosition:{x:14,y:16}}:{}),
+    autoHideMenuBar:true,
     title:'Becoming · 本地陪伴助手',
     icon:createTrayIcon(),
     backgroundColor:'#f7f9fc',
@@ -190,7 +209,13 @@ function createMainWindow(webUrl){
       spellcheck:false
     }
   });
+  if(!isMac){
+    win.setMenuBarVisibility(false);
+    win.removeMenu();
+  }
   attachWindowSecurityGuards(win,webUrl);
+  win.on('maximize',()=>sendEventToMain({type:'window-maximized',maximized:true}));
+  win.on('unmaximize',()=>sendEventToMain({type:'window-maximized',maximized:false}));
   win.on('ready-to-show',()=>{
     if(!SMOKE_OUT)win.show();
   });
@@ -271,6 +296,35 @@ function registerIpcHandlers(){
     return {ok:true};
   });
 
+  ipcMain.handle('desktop:window-minimize',async event=>{
+    if(!isTrustedSender(event))throw Error('Untrusted IPC sender');
+    const win=BrowserWindow.fromWebContents(event.sender)||mainWindow;
+    if(win&&!win.isDestroyed())win.minimize();
+    return {ok:true};
+  });
+
+  ipcMain.handle('desktop:window-toggle-maximize',async event=>{
+    if(!isTrustedSender(event))throw Error('Untrusted IPC sender');
+    const win=BrowserWindow.fromWebContents(event.sender)||mainWindow;
+    if(!win||win.isDestroyed())return {ok:false,maximized:false};
+    if(win.isMaximized())win.unmaximize();
+    else win.maximize();
+    return {ok:true,maximized:win.isMaximized()};
+  });
+
+  ipcMain.handle('desktop:window-close',async event=>{
+    if(!isTrustedSender(event))throw Error('Untrusted IPC sender');
+    const win=BrowserWindow.fromWebContents(event.sender)||mainWindow;
+    if(win&&!win.isDestroyed())win.close();
+    return {ok:true};
+  });
+
+  ipcMain.handle('desktop:window-state',async event=>{
+    if(!isTrustedSender(event))throw Error('Untrusted IPC sender');
+    const win=BrowserWindow.fromWebContents(event.sender)||mainWindow;
+    return {maximized:Boolean(win&&!win.isDestroyed()&&win.isMaximized())};
+  });
+
   ipcMain.handle('desktop:open-external',async(event,rawUrl)=>{
     if(!isTrustedSender(event))throw Error('Untrusted IPC sender');
     const parsed=new URL(String(rawUrl||''));
@@ -339,6 +393,26 @@ function registerIpcHandlers(){
     shell.showItemInFolder(filePath);
     return {ok:true};
   });
+
+  ipcMain.handle('desktop:get-browser-bridge-info',async event=>{
+    if(!isTrustedSender(event))throw Error('Untrusted IPC sender');
+    const extDir=resolveBrowserExtensionDir();
+    const bridge=await launcher.getBrowserBridgeStatus();
+    return {
+      local_service_url:launcher.webUrl,
+      extension_dir:existsSync(extDir)?extDir:null,
+      bridge
+    };
+  });
+
+  ipcMain.handle('desktop:open-extension-folder',async event=>{
+    if(!isTrustedSender(event))throw Error('Untrusted IPC sender');
+    const extDir=resolveBrowserExtensionDir();
+    if(!existsSync(extDir))throw Error('Browser extension directory not found');
+    const errMsg=await shell.openPath(extDir);
+    if(errMsg)throw Error(errMsg);
+    return {ok:true,path:extDir};
+  });
 }
 
 async function runSmokeVerification(){
@@ -349,7 +423,7 @@ async function runSmokeVerification(){
     quickLoaded:false,
     preloadExposed:false,
     nodeNotExposed:false,
-    companionPillVisible:false,
+    companionPillHidden:false,
     companionDialogOpened:false,
     manualCheckinWorked:false,
     goalPlanCardRendered:false,
@@ -381,13 +455,14 @@ async function runSmokeVerification(){
     await new Promise(r=>setTimeout(r,1200));
     report.mainLoaded=true;
 
-    // 1. Open Companion Dialog & test real browser-initiated manual check-in (verifying Content-Type + CSRF + live refresh)
+    // 1. Verify header activity pill stays hidden (silent background tracking), open Companion Dialog via Settings, & test manual check-in
     const mainChecks=await mainWindow.webContents.executeJavaScript(`(async()=>{
       const hasBridge=Boolean(window.becomingDesktop&&window.becomingDesktop.isDesktop===true);
       const noNode=typeof window.require==='undefined'&&typeof window.process==='undefined';
       const pill=document.getElementById('companion-pulse-pill');
-      const pillText=document.getElementById('companion-pulse-text')?.textContent||'';
-      if(pill)pill.click();
+      document.getElementById('settings-button')?.click();
+      await new Promise(r=>setTimeout(r,250));
+      document.getElementById('settings-open-companion')?.click();
       await new Promise(r=>setTimeout(r,500));
       const dialogOpen=Boolean(document.getElementById('companion-dialog')?.open);
       const titleInput=document.getElementById('companion-checkin-title');
@@ -404,8 +479,7 @@ async function runSmokeVerification(){
       return {
         hasBridge,
         noNode,
-        pillVisible:Boolean(pill&&!pill.hidden),
-        pillText,
+        pillHidden:!pill||pill.hidden,
         dialogOpen,
         statMinutes,
         manualCheckinWorked:timelineText.includes('午后散步 20 分钟')
@@ -413,7 +487,7 @@ async function runSmokeVerification(){
     })()`);
     report.preloadExposed=mainChecks.hasBridge;
     report.nodeNotExposed=mainChecks.noNode;
-    report.companionPillVisible=mainChecks.pillVisible;
+    report.companionPillHidden=mainChecks.pillHidden;
     report.companionDialogOpened=mainChecks.dialogOpen;
     report.manualCheckinWorked=mainChecks.manualCheckinWorked;
     report.mainChecks=mainChecks;
@@ -491,7 +565,7 @@ async function runSmokeVerification(){
       report.quickLoaded&&
       report.preloadExposed&&
       report.nodeNotExposed&&
-      report.companionPillVisible&&
+      report.companionPillHidden&&
       report.companionDialogOpened&&
       report.manualCheckinWorked&&
       report.goalPlanCardRendered&&
@@ -523,6 +597,9 @@ for(const sig of ['SIGINT','SIGTERM']){
 }
 
 app.whenReady().then(async()=>{
+  if(process.platform!=='darwin'){
+    Menu.setApplicationMenu(null);
+  }
   // Deny dangerous default Electron browser permissions (mic/camera/geolocation/etc.).
   try{
     session.defaultSession.setPermissionRequestHandler((_wc,_perm,cb)=>cb(false));
@@ -549,9 +626,17 @@ app.whenReady().then(async()=>{
     dataDir,
     gatewayUrl:externalGw,
     gatewayToken,
+    preferredPort:SMOKE_OUT?0:undefined,
     nodeBinary:process.env.BECOMING_NODE_BIN||'node',
     onLog:({source,text})=>{
       if(process.env.BECOMING_DESKTOP_DEBUG==='1')console.error(`[${source}] ${text}`);
+      if(/failed|error|exception|timeout|413|502|503|429/i.test(text)){
+        try{
+          const logFile=join(dataDir,'runtime-errors.log');
+          if(existsSync(logFile)&&statSync(logFile).size>262144)writeFileSync(logFile,'');
+          appendFileSync(logFile,`[${new Date().toISOString()}] [${source}] ${text}\n`);
+        }catch{}
+      }
     },
     onChildExit:({source})=>{
       if(!isQuitting){

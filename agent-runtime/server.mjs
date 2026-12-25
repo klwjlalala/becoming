@@ -8,11 +8,30 @@ import {UserRuntimeManager,buildUserRuntime} from './user-runtime.mjs';
 import {PUSH_CHANNEL_KINDS} from './push.mjs';
 import {filterPastSnapshot,parsePastRange} from './past.mjs';
 import {formatDateKey,isValidDateKey} from './desktop-activity.mjs';
+import {MAX_UPLOAD_BYTES,MAX_ATTACHMENTS_PER_TURN} from './files.mjs';
+import {BROWSER_CONTROL_TOOL_NAMES,EXPECTED_EXTENSION_VERSION,EXTENSION_DISABLED_TOOL_NAMES,normalizeClientSurface} from './browser-bridge.mjs';
+
+const autoReloadCooldowns=new Map();
 
 const trustProxy=process.env.BECOMING_TRUST_PROXY==='1';
 const desktopMode=process.env.BECOMING_DESKTOP_MODE==='1';
 const desktopToken=(process.env.BECOMING_DESKTOP_TOKEN||'').trim();
 const desktopTokenBuf=desktopToken?Buffer.from(desktopToken,'utf8'):null;
+const allowedExtensionIds=new Set((process.env.BECOMING_ALLOWED_EXTENSION_IDS||'').split(',').map(s=>s.trim()).filter(Boolean));
+const CHROME_EXT_ORIGIN_RE=/^chrome-extension:\/\/([a-p]{32})$/;
+function parseAllowedExtensionOrigin(origin){
+  if(typeof origin!=='string')return null;
+  const m=CHROME_EXT_ORIGIN_RE.exec(origin.trim());
+  if(!m)return null;
+  const extId=m[1];
+  if(allowedExtensionIds.size&&!allowedExtensionIds.has(extId))return null;
+  return extId;
+}
+function parseBearerToken(authHeader){
+  if(typeof authHeader!=='string')return null;
+  const m=/^Bearer\s+([A-Za-z0-9._~+/=-]{16,256})$/.exec(authHeader.trim());
+  return m?m[1]:null;
+}
 function hasValidDesktopToken(req){
   if(!desktopTokenBuf)return false;
   const raw=req.headers['x-becoming-desktop-token'];
@@ -369,16 +388,20 @@ function json(res,status,body,extraHeaders={}){
   res.end(JSON.stringify(body));
 }
 function event(res,name,data){if(!res.destroyed&&!res.writableEnded)res.write('event: '+name+'\ndata: '+JSON.stringify(data)+'\n\n');}
-async function body(req,maxBytes=100000){
+async function rawBody(req,maxBytes=MAX_UPLOAD_BYTES){
   const chunks=[];
   let totalBytes=0;
   for await(const chunk of req){
     const buf=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk);
     totalBytes+=buf.length;
-    if(totalBytes>maxBytes)throw Error('Request too large');
+    if(totalBytes>maxBytes)throw Error('File too large');
     chunks.push(buf);
   }
-  return JSON.parse(Buffer.concat(chunks,totalBytes).toString('utf8'));
+  return Buffer.concat(chunks,totalBytes);
+}
+async function body(req,maxBytes=100000){
+  const buf=await rawBody(req,maxBytes);
+  return JSON.parse(buf.toString('utf8'));
 }
 function isHttpsRequest(req){
   return publicOriginRaw.startsWith('https://')||(trustProxy&&String(req.headers['x-forwarded-proto']||'').split(',')[0].trim()==='https');
@@ -400,7 +423,19 @@ const server=createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
   const expectedOrigin=allowedOriginByHost.get(req.headers.host);
-  if(!expectedOrigin||(req.headers.origin&&req.headers.origin!==expectedOrigin))return json(res,403,{error:'Forbidden origin'});
+  const extId=parseAllowedExtensionOrigin(req.headers.origin);
+  if(extId){
+    res.setHeader('Access-Control-Allow-Origin',req.headers.origin);
+    res.setHeader('Access-Control-Allow-Headers','Content-Type, Authorization, X-Becoming-Client, X-Becoming-Bridge-Session');
+    res.setHeader('Access-Control-Allow-Methods','GET, POST, PATCH, DELETE, OPTIONS');
+    res.setHeader('Vary','Origin');
+  }
+  if(req.method==='OPTIONS'){
+    if(!expectedOrigin||!extId)return json(res,403,{error:'Forbidden origin'});
+    res.writeHead(204,{'Cache-Control':'no-store'});
+    return res.end();
+  }
+  if(!expectedOrigin||(req.headers.origin&&req.headers.origin!==expectedOrigin&&!extId))return json(res,403,{error:'Forbidden origin'});
   let url;
   try{url=new URL(req.url,'http://'+host);}catch{return json(res,400,{error:'Invalid request URL'});}
   const p=url.pathname;
@@ -420,7 +455,9 @@ const server=createServer(async(req,res)=>{
     }
   }
 
-  const sessionToken=authEnabled?parseCookie(req.headers.cookie,SESSION_COOKIE):null;
+  const cookieToken=authEnabled?parseCookie(req.headers.cookie,SESSION_COOKIE):null;
+  const bearerToken=authEnabled&&extId?parseBearerToken(req.headers.authorization):null;
+  const sessionToken=cookieToken||bearerToken;
   const currentUser=authEnabled&&sessionToken?authStore.authenticateToken(sessionToken):null;
 
   if(req.method==='GET'&&p==='/login'){
@@ -448,7 +485,8 @@ const server=createServer(async(req,res)=>{
     return res.end(readFileSync(new URL('../web/desktop-quick.html',import.meta.url)));
   }
 
-  const validProductMutation=()=>req.headers.origin===expectedOrigin&&(req.method==='DELETE'||req.headers['content-type']?.startsWith('application/json'));
+  const isExtensionClient=Boolean(extId&&req.headers['x-becoming-client']==='browser-extension');
+  const validProductMutation=()=>(req.headers.origin===expectedOrigin||isExtensionClient)&&(req.method==='DELETE'||req.headers['content-type']?.startsWith('application/json'));
   const validDesktopMutation=()=>validProductMutation()||(hasValidDesktopToken(req)&&(req.method==='DELETE'||req.headers['content-type']?.startsWith('application/json')));
 
   if(req.method==='GET'&&p==='/api/auth/me'){
@@ -465,7 +503,7 @@ const server=createServer(async(req,res)=>{
     if(!authLimiter.check('reg:'+clientKey(req)))return json(res,429,{error:'操作过于频繁，请稍后再试'});
     try{
       const result=await authStore.registerAsync(await body(req,16000));
-      return json(res,201,{user:result.user},{'Set-Cookie':sessionCookieHeader(req,result.token,2592000)});
+      return json(res,201,{user:result.user,...(isExtensionClient?{token:result.token}:{})},{'Set-Cookie':sessionCookieHeader(req,result.token,2592000)});
     }catch(error){
       return json(res,400,{error:error?.message||'注册失败'});
     }
@@ -476,13 +514,13 @@ const server=createServer(async(req,res)=>{
     if(!authLimiter.check('login:'+clientKey(req)))return json(res,429,{error:'尝试次数过多，请稍后再试'});
     try{
       const result=await authStore.loginAsync(await body(req,16000));
-      return json(res,200,{user:result.user},{'Set-Cookie':sessionCookieHeader(req,result.token,2592000)});
+      return json(res,200,{user:result.user,...(isExtensionClient?{token:result.token}:{})},{'Set-Cookie':sessionCookieHeader(req,result.token,2592000)});
     }catch(error){
       return json(res,401,{error:error?.message||'账号或密码错误'});
     }
   }
   if(req.method==='POST'&&p==='/api/auth/logout'){
-    if(req.headers.origin!==expectedOrigin)return json(res,403,{error:'Invalid request origin'});
+    if(req.headers.origin!==expectedOrigin&&!isExtensionClient)return json(res,403,{error:'Invalid request origin'});
     if(authEnabled&&sessionToken)authStore.revokeToken(sessionToken);
     return json(res,200,{ok:true},{'Set-Cookie':sessionCookieHeader(req,'',0)});
   }
@@ -492,7 +530,7 @@ const server=createServer(async(req,res)=>{
   }
 
   const runtime=authEnabled?runtimeManager.get(currentUser.id):defaultRuntime;
-  const {store,assetStore,memory,understanding,growth,taskStore,archiveStore,pushService,compactor,companionStore,agent,scheduler}=runtime;
+  const {store,assetStore,fileStore,memory,understanding,growth,taskStore,archiveStore,pushService,compactor,companionStore,browserBridge,capabilities,agent,scheduler}=runtime;
 
   if(req.method==='GET'&&p.startsWith('/api/assets/')){
     const id=p.slice('/api/assets/'.length);
@@ -526,6 +564,68 @@ const server=createServer(async(req,res)=>{
   let conversationId=exploration??'default';
   if(exploration&&!store.isMeaningExploration(exploration))return json(res,404,{error:'Exploration not found'});
   if(scene){if(!validWorkspace(scene)||!(conversationId=store.workspaceConversation(scene)))return json(res,404,{error:'Workspace conversation not found'});}
+  if(p==='/api/files'){
+    if(req.method==='GET'){
+      try{return json(res,200,{files:fileStore.list(conversationId,{limit:50})});}
+      catch{return json(res,500,{error:'Unable to list uploaded files'});}
+    }
+    if(req.method==='POST'){
+      if(req.headers.origin!==expectedOrigin)return json(res,403,{error:'Invalid request origin'});
+      const ct=String(req.headers['content-type']||'').toLowerCase();
+      try{
+        let buffer,fileName,mimeType='';
+        if(ct.startsWith('application/json')){
+          const payload=await body(req,Math.ceil(MAX_UPLOAD_BYTES*1.45)+8192);
+          if(!payload||typeof payload!=='object'||Array.isArray(payload)||typeof payload.name!=='string'||typeof payload.data_base64!=='string')throw Error('无效的文件上传参数');
+          fileName=payload.name;
+          mimeType=typeof payload.mime_type==='string'?payload.mime_type:'';
+          buffer=Buffer.from(payload.data_base64,'base64');
+        }else{
+          const rawHeader=req.headers['x-file-name'];
+          if(typeof rawHeader!=='string'||!rawHeader.trim())throw Error('缺少 X-File-Name 请求头');
+          try{fileName=decodeURIComponent(rawHeader.trim());}catch{fileName=rawHeader.trim();}
+          mimeType=ct.split(';')[0].trim();
+          buffer=await rawBody(req,MAX_UPLOAD_BYTES);
+        }
+        const saved=fileStore.save({buffer,fileName,mimeType,conversationId});
+        return json(res,201,{file:saved});
+      }catch(error){
+        const msg=error?.message||'文件上传失败';
+        const status=msg==='File too large'||msg.includes('超过上限')?413:400;
+        return json(res,status,{error:msg});
+      }
+    }
+  }
+  const fileContentMatch=p.match(/^\/api\/files\/([0-9a-f-]{36})\/content$/i);
+  if(fileContentMatch&&req.method==='GET'){
+    const raw=fileStore.readRaw(fileContentMatch[1],{conversationId});
+    if(!raw)return json(res,404,{error:'File not found'});
+    const safeDispName=encodeURIComponent(raw.file.name);
+    const isSafeInlineImage=raw.file.kind==='image'&&['image/png','image/jpeg','image/webp','image/gif'].includes(raw.file.mime_type);
+    res.writeHead(200,{
+      'Content-Type':isSafeInlineImage?raw.file.mime_type:'application/octet-stream',
+      'Content-Length':raw.buffer.length,
+      'Cache-Control':'private, max-age=3600',
+      'X-Content-Type-Options':'nosniff',
+      'Content-Disposition':`${isSafeInlineImage?'inline':'attachment'}; filename*=UTF-8''${safeDispName}`
+    });
+    res.end(raw.buffer);
+    return;
+  }
+  const fileMatch=p.match(/^\/api\/files\/([0-9a-f-]{36})$/i);
+  if(fileMatch){
+    const fileId=fileMatch[1];
+    if(req.method==='GET'){
+      const file=fileStore.get(fileId,{conversationId,includePreview:false});
+      if(!file)return json(res,404,{error:'File not found'});
+      const read=fileStore.readContent({conversationId,fileId,offsetChars:0,maxChars:16000});
+      return json(res,200,{file,preview_text:read.content||'',truncated:Boolean(read.truncated)});
+    }
+    if(req.method==='DELETE'){
+      if(req.headers.origin!==expectedOrigin)return json(res,403,{error:'Invalid request origin'});
+      return fileStore.delete(fileId,{conversationId})?json(res,200,{deleted:true}):json(res,404,{error:'File not found'});
+    }
+  }
   if(req.method==='GET'&&p==='/api/history'){
     try{
       const around=url.searchParams.get('around');
@@ -578,7 +678,7 @@ const server=createServer(async(req,res)=>{
   if(req.method==='DELETE'&&p==='/api/local-data/daily-chat'){
     if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
     try{
-      await agent.enqueue('default',()=>{growth.cancel('default');compactor?.clear('default');store.deleteConversation('default');});
+      await agent.enqueue('default',()=>{growth.cancel('default');compactor?.clear('default');fileStore?.purgeConversationFiles('default');store.deleteConversation('default');});
       return json(res,200,{deleted:true});
     }catch{return json(res,500,{error:'Unable to clear daily chat'});}
   }
@@ -967,7 +1067,15 @@ const server=createServer(async(req,res)=>{
     try{
       const settings=companionStore.getSettings();
       const today=companionStore.summarizeDay({includeTimeline:false,growthStore:growth.store});
-      return json(res,200,{desktop_mode:desktopMode,allow_local_workspace:companionStore.allowLocalWorkspace,settings,today});
+      const bridgeState=browserBridge.status();
+      return json(res,200,{
+        desktop_mode:desktopMode,
+        local_service_url:'http://'+host,
+        allow_local_workspace:companionStore.allowLocalWorkspace,
+        browser_bridge:{connected:bridgeState.connected,session_count:bridgeState.session_count},
+        settings,
+        today
+      });
     }catch(error){
       return json(res,500,{error:error?.message||'Unable to load desktop companion status'});
     }
@@ -1083,12 +1191,153 @@ const server=createServer(async(req,res)=>{
       return json(res,400,{error:error?.message||'Unable to adopt goal plan'});
     }
   }
-  if(req.method==='POST'&&p==='/api/chat/stream'){
-    if(req.headers.origin!==expectedOrigin||!req.headers['content-type']?.startsWith('application/json'))return json(res,403,{error:'Invalid request origin'});
-    let input,requestId,context=null,selectedModel=null,chatStyle=null,reasoningEffort=null;
+  if(p==='/api/browser-bridge/status'&&req.method==='GET'){
+    const allNames=capabilities.list().map(t=>t.name);
+    const browserSet=new Set(BROWSER_CONTROL_TOOL_NAMES);
+    const extDisabled=new Set(EXTENSION_DISABLED_TOOL_NAMES);
+    const bridgeStatus=browserBridge.status();
+    return json(res,200,{
+      ...bridgeStatus,
+      local_service_url:'http://'+host,
+      desktop_mode:desktopMode,
+      surfaces:{
+        web:{
+          browser_tools_enabled:false,
+          tools:allNames.filter(n=>!browserSet.has(n))
+        },
+        desktop:{
+          browser_tools_enabled:bridgeStatus.connected,
+          local_fs_enabled:Boolean(runtime.localFs?.isActive?.()),
+          tools:allNames.filter(n=>bridgeStatus.connected||!browserSet.has(n))
+        },
+        browser_extension:{
+          browser_tools_enabled:true,
+          browser_tools:[...BROWSER_CONTROL_TOOL_NAMES],
+          disabled_tools:[...EXTENSION_DISABLED_TOOL_NAMES],
+          tools:allNames.filter(n=>!extDisabled.has(n))
+        }
+      }
+    });
+  }
+  if(p==='/api/browser-bridge/stream'&&req.method==='GET'){
+    const requestedSessionId=(url.searchParams.get('session_id')||req.headers['x-becoming-bridge-session']||'').trim()||null;
+    const requestedExtId=extId||(url.searchParams.get('extension_id')||'').trim()||null;
+    const version=(url.searchParams.get('version')||'0.1.0').trim().slice(0,32);
+    res.writeHead(200,{
+      'Content-Type':'text/event-stream; charset=utf-8',
+      'Cache-Control':'no-cache, no-transform',
+      'Connection':'keep-alive',
+      'X-Accel-Buffering':'no'
+    });
+    res.flushHeaders?.();
+    const reg=browserBridge.registerSession({
+      sessionId:requestedSessionId,
+      extensionId:requestedExtId,
+      version,
+      send:(name,payload)=>{
+        if(!res.destroyed&&!res.writableEnded)event(res,name,payload);
+      }
+    });
+    event(res,'ready',{...reg,connected:true});
+    // Auto-reload outdated unpacked extensions (>=0.2.0) once per cooldown window so updates apply seamlessly
+    if(version!==EXPECTED_EXTENSION_VERSION&&version!=='0.1.0'){
+      const reloadKey=requestedExtId||reg.session_id;
+      const lastReloadAt=autoReloadCooldowns.get(reloadKey)||0;
+      if(Date.now()-lastReloadAt>60000){
+        autoReloadCooldowns.set(reloadKey,Date.now());
+        setTimeout(()=>{
+          if(!res.destroyed&&!res.writableEnded)event(res,'control',{type:'reload',reason:'version_upgrade',expected_version:EXPECTED_EXTENSION_VERSION});
+        },400).unref?.();
+      }
+    }
+    const ping=setInterval(()=>{
+      if(!res.destroyed&&!res.writableEnded){
+        try{event(res,'ping',{ts:Date.now()});}catch{}
+      }
+    },15000);
+    ping.unref?.();
+    let closed=false;
+    const cleanup=()=>{
+      if(closed)return;
+      closed=true;
+      clearInterval(ping);
+      browserBridge.unregisterSession(reg.session_id,{reason:'disconnected'});
+    };
+    req.on('close',cleanup);
+    res.on('close',cleanup);
+    return;
+  }
+  if(p==='/api/browser-bridge/result'&&req.method==='POST'){
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
     try{
-      const b=await body(req,5_000_000);input=b.text;requestId=b.request_id;context=b.context??null;selectedModel=b.model??null;chatStyle=b.style??null;reasoningEffort=b.reasoning_effort??null;
-      if(typeof input!=='string'||!input.trim()||input.length>96000||typeof requestId!=='string'||!/^[0-9a-f-]{36}$/i.test(requestId))throw Error();
+      const payload=await body(req,4_000_000);
+      const outcome=browserBridge.submitResult({
+        sessionId:typeof payload?.session_id==='string'?payload.session_id:null,
+        commandId:payload?.command_id,
+        ok:Boolean(payload?.ok),
+        result:payload?.result??null,
+        error:payload?.error??null
+      });
+      return json(res,200,outcome);
+    }catch(error){
+      return json(res,400,{error:error?.message||'Unable to process browser bridge result'});
+    }
+  }
+  if(p==='/api/browser-bridge/state'&&req.method==='POST'){
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    try{
+      const payload=await body(req,64000);
+      if(typeof payload?.session_id!=='string'||!payload.session_id)return json(res,400,{error:'session_id is required'});
+      const session=browserBridge.updateState(payload.session_id,{
+        activeTab:payload.active_tab,
+        controlledTabIds:payload.controlled_tab_ids,
+        humanTakeover:payload.human_takeover,
+        takeoverReason:payload.takeover_reason
+      });
+      return json(res,200,{session});
+    }catch(error){
+      const msg=error?.message||'Unable to update bridge state';
+      return json(res,msg==='Bridge session not found'?404:400,{error:msg});
+    }
+  }
+  if(p==='/api/browser-bridge/takeover'&&req.method==='POST'){
+    if(!validProductMutation())return json(res,403,{error:'Invalid request origin'});
+    try{
+      const payload=await body(req,16000);
+      const session=browserBridge.setTakeover(
+        typeof payload?.session_id==='string'?payload.session_id:null,
+        Boolean(payload?.human_takeover),
+        {reason:typeof payload?.reason==='string'?payload.reason:'user_takeover'}
+      );
+      return json(res,200,{session});
+    }catch(error){
+      const msg=error?.message||'Unable to toggle takeover state';
+      return json(res,msg==='Bridge session not found'?404:400,{error:msg});
+    }
+  }
+  if(req.method==='POST'&&p==='/api/chat/stream'){
+    if((req.headers.origin!==expectedOrigin&&!isExtensionClient)||!req.headers['content-type']?.startsWith('application/json'))return json(res,403,{error:'Invalid request origin'});
+    let input,requestId,context=null,selectedModel=null,chatStyle=null,reasoningEffort=null,fileIds=[],clientSurface=isExtensionClient?'browser_extension':'web',bridgeSessionId=null;
+    try{
+      const b=await body(req,5_000_000);input=typeof b.text==='string'?b.text:'';requestId=b.request_id;context=b.context??null;selectedModel=b.model??null;chatStyle=b.style??null;reasoningEffort=b.reasoning_effort??null;
+      if(b.client_surface!==undefined&&b.client_surface!==null){
+        clientSurface=normalizeClientSurface(b.client_surface);
+      }
+      if(b.bridge_session_id!==undefined&&b.bridge_session_id!==null){
+        if(typeof b.bridge_session_id!=='string'||!/^[A-Za-z0-9_-]{8,80}$/.test(b.bridge_session_id))throw Error();
+        bridgeSessionId=b.bridge_session_id;
+      }
+      if(b.file_ids!==undefined&&b.file_ids!==null){
+        if(!Array.isArray(b.file_ids)||b.file_ids.length>MAX_ATTACHMENTS_PER_TURN)throw Error();
+        for(const fid of b.file_ids){
+          if(typeof fid!=='string'||!/^[0-9a-f-]{36}$/i.test(fid))throw Error();
+        }
+        fileIds=b.file_ids;
+      }
+      if((!input.trim()&&!fileIds.length)||input.length>96000||typeof requestId!=='string'||!/^[0-9a-f-]{36}$/i.test(requestId))throw Error();
+      if(fileIds.length){
+        fileStore.getMany(fileIds,conversationId);
+      }
       if(selectedModel!==null&&(typeof selectedModel!=='string'||!/^[A-Za-z0-9._:/-]{1,128}$/.test(selectedModel)))throw Error();
       if(chatStyle!==null&&(typeof chatStyle!=='string'||!['warm','playful','direct','calm'].includes(chatStyle)))throw Error();
       if(reasoningEffort!==null&&(typeof reasoningEffort!=='string'||!['low','medium','high'].includes(reasoningEffort)))throw Error();
@@ -1112,8 +1361,13 @@ const server=createServer(async(req,res)=>{
     },15000);
     heartbeat.unref?.();
     try{
-      const turn=await agent.replyStream(input,conversationId,{signal:controller.signal,requestId,context,model:selectedModel,style:chatStyle,reasoningEffort,onToken:token=>event(res,'token',{text:token}),onReasoning:text=>event(res,'reasoning',{text}),onStatus:status=>event(res,'status',status)});
-      if(!controller.signal.aborted)event(res,'done',{turn});
+      const turn=await agent.replyStream(input,conversationId,{signal:controller.signal,requestId,context,fileIds,model:selectedModel,style:chatStyle,reasoningEffort,clientSurface,bridgeSessionId,onToken:token=>event(res,'token',{text:token}),onReasoning:text=>event(res,'reasoning',{text}),onStatus:status=>event(res,'status',status)});
+      if(!controller.signal.aborted){
+        event(res,'done',{turn});
+        try{
+          pushService.emitInApp('conversation_sync',{conversation_id:conversationId,turn_id:turn.id,source_surface:clientSurface,created_at:turn.created_at});
+        }catch{}
+      }
     }catch(error){
       if(error?.name!=='AbortError')console.error('Chat stream failed:',error?.message||error);
       if(!controller.signal.aborted)event(res,'error',{message:error?.name==='AbortError'?'回复已停止':'暂时无法获取回复，请检查模型服务后重试'});
